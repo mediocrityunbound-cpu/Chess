@@ -21,8 +21,8 @@
   .last { box-shadow: inset 0 0 0 100px rgba(250, 204, 21, 0.35); }
   .w { color: #fff; text-shadow: 0 0 2px #000, 0 0 2px #000, 0 0 3px #000; }
   .b { color: #111; }
-  .glow { position: absolute; inset: 0; pointer-events: none; opacity: 0; animation: glowfade 0.6s ease-in-out; }
-  @keyframes glowfade { 0% { opacity: 0; } 40% { opacity: 1; } 100% { opacity: 0; } }
+  .glow { position: absolute; inset: 0; pointer-events: none; opacity: 0; animation: glowfade 0.6s ease-in-out forwards; z-index: 2; }
+  @keyframes glowfade { 0% { opacity: 0; } 45% { opacity: 0.85; } 100% { opacity: 0; } }
   .icon { position: absolute; top: 1px; right: 2px; font-size: 12px; font-weight: 800; pointer-events: none; animation: iconfade 0.9s ease-out forwards; }
   @keyframes iconfade { 0% { opacity: 0; } 15% { opacity: 1; } 80% { opacity: 1; } 100% { opacity: 0; } }
   #badge { height: 26px; line-height: 26px; text-align: center; font-size: 13px; font-weight: 700; border-radius: 13px; margin: 6px auto; width: 140px; opacity: 0; transition: opacity 0.15s; }
@@ -50,6 +50,7 @@ const game = new Chess();
 const PIECES = {p:'\u265F',n:'\u265E',b:'\u265D',r:'\u265C',q:'\u265B',k:'\u265A'};
 const VAL = {p:100,n:320,b:330,r:500,q:900,k:0};
 const boardEl = document.getElementById('board');
+let busy = false;
 let selected = null, lastMove = null, labels = {w:[], b:[]};
 let clocks = {w:300, b:300}, timer = null;
 
@@ -202,16 +203,25 @@ function onTap(name) {
 }
 
 function play(mv) {
+  if (busy) return;
+  busy = true;
   const mover = game.turn();
-  const kind = rateMove(mv);
+  const before = game.fen();
   const m = game.move({from:mv.from, to:mv.to, promotion:'q'});
   lastMove = m; selected = null;
   draw();
-  flash(m.to, kind);
-  showBadge(kind);
-  addDot(mover, kind);
   startClock();
   if (game.game_over()) { stopClock(); }
+  setTimeout(() => {
+    const after = game.fen();
+    game.load(before);
+    const kind = rateMove(mv);
+    game.load(after);
+    flash(m.to, kind);
+    showBadge(kind);
+    addDot(mover, kind);
+    busy = false;
+  }, 30);
 }
 
 function fmt(s){ s=Math.max(0,Math.floor(s)); return String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0'); }
