@@ -27,13 +27,18 @@
   #status { margin:10px; min-height:22px; font-size:15px; }
   #buttons { display:flex; gap:8px; margin-bottom:12px; }
   button { background:#333; color:#eee; border:0; padding:10px 14px; border-radius:8px; font-size:14px; }
+    #promo { position:fixed; inset:0; background:#000a; display:none; align-items:center; justify-content:center; z-index:10; }
+  #promo.show { display:flex; }
+  #promo div { background:#2b2b2b; padding:14px; border-radius:12px; display:flex; gap:10px; }
+  #promo button { font-size:44px; padding:6px 12px; background:#444; }
 </style>
 </head>
 <body>
 <div id="topbar"><div id="turn">White to move</div><div id="badge"></div></div>
 <div id="board"></div>
 <div id="status"></div>
-<div id="buttons"><button id="newgame">New game</button><button id="undo">Undo</button></div>
+<div id="promo"><div></div></div>
+  <div id="buttons"><button id="newgame">New game</button><button id="undo">Undo</button></div>
 <script>
 // Board: array of 64, index 0 = a8 ... 63 = h1. Pieces: 'P','N','B','R','Q','K' white, lowercase black. null = empty.
 const GLYPH = {P:'♙',N:'♘',B:'♗',R:'♖',Q:'♕',K:'♔',p:'♟',n:'♞',b:'♝',r:'♜',q:'♛',k:'♚'};
@@ -252,7 +257,20 @@ function tap(i){
   render();
 }
 
-async function play(m){
+
+  function askPromo(mv){
+  const box = document.querySelector('#promo div'), wrap = document.getElementById('promo');
+  box.innerHTML = '';
+  const white = st.turn === 'w';
+  mv.forEach(m => {
+    const b = document.createElement('button');
+    b.textContent = GLYPH[white ? m.promo : m.promo.toLowerCase()];
+    b.onclick = () => { wrap.classList.remove('show'); play(m); };
+    box.appendChild(b);
+  });
+  wrap.classList.add('show');
+}
+                                             async function play(m){
   busy = true;
   const before = st, mover = st.turn, beforeFen = toFEN(before);
   const next = applyMove(before, m);
