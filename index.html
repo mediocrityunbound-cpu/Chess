@@ -6,76 +6,82 @@
 <title>Chess Live Feedback</title>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
 <style>
-  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-  body { margin: 0; background: #14161a; color: #eee; font-family: system-ui, sans-serif; display: flex; flex-direction: column; align-items: center; min-height: 100vh; }
-  #app { width: 100%; max-width: 480px; padding: 8px; }
-  .bar { display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; background: #1f2229; border-radius: 8px; margin: 6px 0; font-size: 15px; }
-  .clock { font-variant-numeric: tabular-nums; font-size: 20px; font-weight: 600; }
-  .clock.active { color: #5eead4; }
-  #board { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); grid-template-rows: repeat(8, minmax(0, 1fr)); width: 100%; aspect-ratio: 1; border-radius: 6px; overflow: hidden; position: relative; }
-  .sq { min-width: 0; min-height: 0; overflow: hidden; position: relative; display: flex; align-items: center; justify-content: center; font-size: min(9vw, 42px); user-select: none; }
-  .light { background: #ebecd0; }
-  .dark { background: #739552; }
-  .sel { outline: 4px solid #facc15; outline-offset: -4px; }
-  .hint::after { content: ''; width: 28%; height: 28%; border-radius: 50%; background: rgba(0,0,0,0.25); position: absolute; }
-  .last { box-shadow: inset 0 0 0 100px rgba(250, 204, 21, 0.35); }
-  .w { color: #fff; text-shadow: 0 0 2px #000, 0 0 2px #000, 0 0 3px #000; }
-  .b { color: #111; }
-  .glow { position: absolute; inset: 0; pointer-events: none; opacity: 0; animation: glowfade 0.6s ease-in-out forwards; z-index: 2; }
-  @keyframes glowfade { 0% { opacity: 0; } 45% { opacity: 0.85; } 100% { opacity: 0; } }
-  .icon { position: absolute; top: 1px; right: 2px; font-size: 12px; font-weight: 800; pointer-events: none; animation: iconfade 0.9s ease-out forwards; }
-  @keyframes iconfade { 0% { opacity: 0; } 15% { opacity: 1; } 80% { opacity: 1; } 100% { opacity: 0; } }
-  #badge { height: 26px; line-height: 26px; text-align: center; font-size: 13px; font-weight: 700; border-radius: 13px; margin: 6px auto; width: 140px; opacity: 0; transition: opacity 0.15s; }
-  #badge.show { opacity: 1; }
-  #dots { display: flex; gap: 4px; flex-wrap: wrap; justify-content: center; min-height: 20px; margin: 4px 0; }
-  .dot { width: 14px; height: 14px; border-radius: 50%; }
-  .btns { display: flex; gap: 8px; margin-top: 8px; }
-  button { flex: 1; padding: 12px; border: 0; border-radius: 8px; background: #2b2f38; color: #eee; font-size: 15px; }
-  button:active { background: #3a3f4b; }
-  .note { text-align: center; font-size: 12px; color: #8a8f9a; margin-top: 6px; }
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+body { margin: 0; background: #14161a; color: #eee; font-family: system-ui, sans-serif; }
+#app { max-width: 480px; margin: 0 auto; padding: 8px; }
+.bar { display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; margin: 6px 0; background: #1f2229; border-radius: 8px; }
+.clock { font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.clock.active { color: #5eead4; }
+#board { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); grid-template-rows: repeat(8, minmax(0, 1fr)); width: 100%; aspect-ratio: 1; }
+.sq { position: relative; min-width: 0; min-height: 0; overflow: hidden; display: flex; align-items: center; justify-content: center; font-size: min(9vw, 42px); line-height: 1; user-select: none; touch-action: manipulation; }
+.light { background: #ebecd0; }
+.dark { background: #739552; }
+.last { box-shadow: inset 0 0 0 100px rgba(250, 204, 21, 0.35); }
+.sel { box-shadow: inset 0 0 0 4px #facc15; }
+.hint::after { content: ''; position: absolute; width: 28%; height: 28%; border-radius: 50%; background: rgba(0,0,0,0.25); }
+.piece { position: relative; z-index: 2; }
+.w { color: #fff; text-shadow: 0 0 2px #000, 0 0 3px #000; }
+.b { color: #111; }
+.glow { position: absolute; inset: 0; z-index: 1; opacity: 0; transition: opacity 0.3s ease-in-out; pointer-events: none; }
+.icon { position: absolute; top: 1px; right: 1px; z-index: 3; padding: 0 3px; border-radius: 6px; background: #000c; font-size: 12px; font-weight: 800; }
+#badge { width: 140px; margin: 8px auto; height: 24px; line-height: 24px; border-radius: 12px; text-align: center; font-size: 13px; font-weight: 700; color: #000; opacity: 0; transition: opacity 0.15s; }
+#dots { display: flex; justify-content: center; gap: 4px; min-height: 16px; }
+.dot { width: 14px; height: 14px; border-radius: 50%; }
+.btns { display: flex; gap: 8px; margin-top: 10px; }
+button { flex: 1; padding: 12px; border: 0; border-radius: 8px; background: #2b2f38; color: #eee; font-size: 15px; }
+.note { text-align: center; font-size: 12px; color: #8a8f9a; }
 </style>
 </head>
 <body>
 <div id="app">
-  <div class="bar"><span id="nameB">Black</span><span class="clock" id="clockB">05:00</span></div>
+  <div class="bar"><span>Black</span><span class="clock" id="cb"></span></div>
   <div id="board"></div>
-  <div class="bar"><span id="nameW">White</span><span class="clock" id="clockW">05:00</span></div>
+  <div class="bar"><span>White</span><span class="clock" id="cw"></span></div>
   <div id="badge"></div>
   <div id="dots"></div>
   <div class="btns"><button id="undo">Undo</button><button id="newgame">New game</button></div>
-  <div class="note">Each side sees feedback only for their own moves.</div>
+  <p class="note">Each side sees feedback only for their own moves.</p>
 </div>
 <script>
 const game = new Chess();
-const PIECES = {p:'\u265F',n:'\u265E',b:'\u265D',r:'\u265C',q:'\u265B',k:'\u265A'};
-const VAL = {p:100,n:320,b:330,r:500,q:900,k:0};
-const boardEl = document.getElementById('board');
-let busy = false;
-let selected = null, lastMove = null, labels = {w:[], b:[]};
-let clocks = {w:300, b:300}, timer = null;
+const $ = id => document.getElementById(id);
+const PIECES = {p:'\u265F', n:'\u265E', b:'\u265D', r:'\u265C', q:'\u265B', k:'\u265A'};
+const VAL = {p:100, n:320, b:330, r:500, q:900, k:0};
+const STYLE = {
+  brilliant:  ['#06b6d4', '!!', 'Brilliant!'],
+  best:       ['#16c60c', '\u2605', 'Best'],
+  excellent:  ['#4ade80', '!', 'Excellent'],
+  good:       ['#a3e635', '\u2713', 'Good'],
+  inaccuracy: ['#facc15', '?!', 'Inaccuracy'],
+  mistake:    ['#fb923c', '?', 'Mistake'],
+  blunder:    ['#ef4444', '??', 'Blunder']
+};
+let selected = null, last = null, labels = [], clocks = {w:300, b:300}, timer = null, busy = false, round = 0;
 
 function evaluate(g) {
-  if (g.in_checkmate()) return g.turn()==='w' ? -10000 : 10000;
-  if (g.in_draw()) return 0;
   let s = 0;
-  const bd = g.board();
-  for (let r=0;r<8;r++) for (let c=0;c<8;c++) {
-    const p = bd[r][c]; if (!p) continue;
+  g.board().forEach((row, r) => row.forEach((p, c) => {
+    if (!p) return;
     let v = VAL[p.type];
-    const centre = 3.5 - Math.max(Math.abs(r-3.5), Math.abs(c-3.5));
-    if (p.type!=='k') v += centre*6;
-    s += p.color==='w' ? v : -v;
-  }
+    if (p.type !== 'k') v += (3.5 - Math.max(Math.abs(r - 3.5), Math.abs(c - 3.5))) * 6;
+    s += p.color === 'w' ? v : -v;
+  }));
   return s;
 }
 
 function search(g, depth, alpha, beta) {
-  if (depth===0 || g.game_over()) return evaluate(g);
-  const white = g.turn()==='w';
+  const white = g.turn() === 'w';
+  if (depth === 0) {
+    if (g.in_check() && g.in_checkmate()) return white ? -10000 : 10000;
+    return evaluate(g);
+  }
+  const moves = g.moves();
+  if (!moves.length) return g.in_check() ? (white ? -10000 : 10000) : 0;
+  moves.sort((a, b) => b.includes('x') - a.includes('x'));
   let best = white ? -Infinity : Infinity;
-  for (const m of g.moves()) {
+  for (const m of moves) {
     g.move(m);
-    const v = search(g, depth-1, alpha, beta);
+    const v = search(g, depth - 1, alpha, beta);
     g.undo();
     if (white) { best = Math.max(best, v); alpha = Math.max(alpha, v); }
     else { best = Math.min(best, v); beta = Math.min(beta, v); }
@@ -84,23 +90,20 @@ function search(g, depth, alpha, beta) {
   return best;
 }
 
-function scoreAfter(g, mv) {
-  g.move(mv);
-  const v = search(g, 2, -Infinity, Infinity);
-  g.undo();
-  return v;
-}
-
-function rateMove(mv) {
-  const white = game.turn()==='w';
-  const sign = white ? 1 : -1;
-  let best = -Infinity;
-  for (const m of game.moves()) best = Math.max(best, sign*scoreAfter(game, m));
-  const played = sign*scoreAfter(game, mv);
+function rate(g, mv) {
+  const sign = g.turn() === 'w' ? 1 : -1;
+  const score = m => {
+    g.move(m);
+    const v = sign * search(g, 2, -Infinity, Infinity);
+    g.undo();
+    return v;
+  };
+  const before = sign * evaluate(g);
+  const played = score({from: mv.from, to: mv.to, promotion: 'q'});
+  let best = played;
+  for (const m of g.moves()) best = Math.max(best, score(m));
   const loss = best - played;
-  const wasSacrifice = mv.captured ? VAL[mv.piece] > VAL[mv.captured] + 150 : false;
-  const before = sign*evaluate(game);
-  if (loss <= 15 && wasSacrifice && played >= before - 50) return 'brilliant';
+  if (loss <= 15 && mv.captured && VAL[mv.piece] > VAL[mv.captured] + 150 && played >= before - 50) return 'brilliant';
   if (loss <= 15) return 'best';
   if (loss <= 50) return 'excellent';
   if (loss <= 100) return 'good';
@@ -109,149 +112,141 @@ function rateMove(mv) {
   return 'blunder';
 }
 
-const STYLE = {
-  brilliant:{c:'#14b8a6', i:'!!', t:'Brilliant!'},
-  best:{c:'#22c55e', i:'\u2605', t:'Best'},
-  excellent:{c:'#4ade80', i:'!', t:'Excellent'},
-  good:{c:'#a3e635', i:'\u2713', t:'Good'},
-  inaccuracy:{c:'#facc15', i:'?!', t:'Inaccuracy'},
-  mistake:{c:'#fb923c', i:'?', t:'Mistake'},
-  blunder:{c:'#ef4444', i:'??', t:'Blunder'}
-};
-
-function sqName(r,c){ return 'abcdefgh'[c] + (8-r); }
-
 function draw() {
-  boardEl.innerHTML = '';
-  const bd = game.board();
-  const legal = selected ? game.moves({square:selected, verbose:true}).map(m=>m.to) : [];
-  for (let r=0;r<8;r++) for (let c=0;c<8;c++) {
-    const name = sqName(r,c);
+  const board = $('board');
+  board.innerHTML = '';
+  const legal = selected ? game.moves({square: selected, verbose: true}).map(m => m.to) : [];
+  game.board().forEach((row, r) => row.forEach((p, c) => {
+    const name = 'abcdefgh'[c] + (8 - r);
     const d = document.createElement('div');
-    d.className = 'sq ' + ((r+c)%2===0 ? 'light':'dark');
+    d.className = 'sq ' + ((r + c) % 2 ? 'dark' : 'light');
     d.dataset.sq = name;
-    if (selected===name) d.classList.add('sel');
+    if (last && (last.from === name || last.to === name)) d.classList.add('last');
+    if (selected === name) d.classList.add('sel');
     if (legal.includes(name)) d.classList.add('hint');
-    if (lastMove && (lastMove.from===name || lastMove.to===name)) d.classList.add('last');
-    const p = bd[r][c];
     if (p) {
       const s = document.createElement('span');
-      s.className = p.color;
-      s.textContent = PIECES[p.type];
+      s.className = 'piece ' + p.color;
+      s.textContent = PIECES[p.type] + '\uFE0E';
       d.appendChild(s);
     }
-    d.addEventListener('click', () => onTap(name));
-    boardEl.appendChild(d);
+    d.onclick = () => tap(name);
+    board.appendChild(d);
+  }));
+}
+
+function feedback(square, kind, color) {
+  const [hue, mark, text] = STYLE[kind];
+  const d = $('board').querySelector('[data-sq="' + square + '"]');
+  const glow = document.createElement('div');
+  glow.className = 'glow';
+  glow.style.background = hue;
+  const icon = document.createElement('div');
+  icon.className = 'icon';
+  icon.style.color = hue;
+  icon.textContent = mark;
+  d.append(glow, icon);
+  glow.getBoundingClientRect();
+  glow.style.opacity = 0.85;
+  setTimeout(() => glow.style.opacity = 0, 300);
+  setTimeout(() => { glow.remove(); icon.remove(); }, 900);
+  const badge = $('badge');
+  badge.textContent = text;
+  badge.style.background = hue;
+  badge.style.opacity = 1;
+  setTimeout(() => badge.style.opacity = 0, 900);
+  labels.push({color, kind});
+  dots(color);
+}
+
+function dots(color) {
+  $('dots').innerHTML = labels.filter(l => l.color === color).slice(-12)
+    .map(l => '<div class="dot" style="background:' + STYLE[l.kind][0] + '"></div>').join('');
+}
+
+function tap(name) {
+  if (busy || game.game_over()) return;
+  if (selected) {
+    const mv = game.moves({square: selected, verbose: true}).find(m => m.to === name);
+    if (mv) return play(mv);
   }
-}
-
-function flash(sq, kind) {
-  const st = STYLE[kind];
-  const d = boardEl.querySelector('[data-sq="'+sq+'"]');
-  if (!d) return;
-  const g = document.createElement('div');
-  g.className = 'glow';
-  g.style.background = 'radial-gradient(circle, '+st.c+' 0%, '+st.c+'88 55%, transparent 80%)';
-  d.appendChild(g);
-  const i = document.createElement('div');
-  i.className = 'icon';
-  i.style.color = st.c;
-  i.style.background = '#000a';
-  i.style.borderRadius = '6px';
-  i.style.padding = '0 3px';
-  i.textContent = st.i;
-  d.appendChild(i);
-  setTimeout(()=>{ g.remove(); i.remove(); }, 1000);
-}
-
-function showBadge(kind) {
-  const b = document.getElementById('badge');
-  const st = STYLE[kind];
-  b.textContent = st.t;
-  b.style.background = st.c;
-  b.style.color = '#000';
-  b.classList.add('show');
-  setTimeout(()=>b.classList.remove('show'), 900);
-}
-
-function addDot(color, kind) {
-  labels[color].push(kind);
-  renderDots();
-}
-
-function renderDots() {
-  const el = document.getElementById('dots');
-  el.innerHTML = '';
-  const who = game.turn()==='w' ? 'b' : 'w';
-  labels[who].slice(-12).forEach(k => {
-    const d = document.createElement('div');
-    d.className = 'dot';
-    d.style.background = STYLE[k].c;
-    el.appendChild(d);
-  });
-}
-
-function onTap(name) {
-  if (game.game_over()) return;
-  const bd = game.get(name);
-  if (selected && selected !== name) {
-    const mv = game.moves({square:selected, verbose:true}).find(m => m.to===name);
-    if (mv) { play(mv); return; }
-  }
-  if (bd && bd.color===game.turn()) { selected = name; } else { selected = null; }
+  const p = game.get(name);
+  selected = p && p.color === game.turn() ? name : null;
   draw();
 }
 
 function play(mv) {
-  if (busy) return;
   busy = true;
-  const mover = game.turn();
-  const before = game.fen();
-  const m = game.move({from:mv.from, to:mv.to, promotion:'q'});
-  lastMove = m; selected = null;
+  const probe = new Chess(game.fen());
+  const color = game.turn();
+  const thisRound = round;
+  last = game.move({from: mv.from, to: mv.to, promotion: 'q'});
+  selected = null;
   draw();
-  startClock();
-  if (game.game_over()) { stopClock(); }
+  show();
+  if (game.game_over()) clearInterval(timer);
   setTimeout(() => {
-    const after = game.fen();
-    game.load(before);
-    const kind = rateMove(mv);
-    game.load(after);
-    flash(m.to, kind);
-    showBadge(kind);
-    addDot(mover, kind);
+    if (thisRound !== round) return;
+    feedback(mv.to, rate(probe, mv), color);
     busy = false;
-  }, 30);
+  }, 60);
 }
 
-function fmt(s){ s=Math.max(0,Math.floor(s)); return String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0'); }
-function showClocks() {
-  document.getElementById('clockW').textContent = fmt(clocks.w);
-  document.getElementById('clockB').textContent = fmt(clocks.b);
-  document.getElementById('clockW').classList.toggle('active', game.turn()==='w');
-  document.getElementById('clockB').classList.toggle('active', game.turn()==='b');
+function fmt(s) {
+  return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
+}
+function show() {
+  for (const c of ['w', 'b']) {
+    $('c' + c).textContent = fmt(clocks[c]);
+    $('c' + c).classList.toggle('active', game.turn() === c);
+  }
 }
 function startClock() {
-  stopClock();
+  clearInterval(timer);
   timer = setInterval(() => {
-    clocks[game.turn()] -= 1;
-    showClocks();
-    if (clocks[game.turn()] <= 0) { stopClock(); alert((game.turn()==='w'?'White':'Black') + ' ran out of time'); }
+    const c = game.turn();
+    clocks[c] = Math.max(0, clocks[c] - 1);
+    show();
+    if (!clocks[c]) {
+      clearInterval(timer);
+      busy = true;
+      $('badge').textContent = (c === 'w' ? 'White' : 'Black') + ' out of time';
+      $('badge').style.background = '#eee';
+      $('badge').style.opacity = 1;
+    }
   }, 1000);
-  showClocks();
+  show();
 }
-function stopClock(){ if (timer) clearInterval(timer); timer = null; }
 
-document.getElementById('undo').onclick = () => {
+function reset() {
+  round++;
+  busy = false;
+  selected = null;
+  $('badge').style.opacity = 0;
+}
+$('undo').onclick = () => {
   const u = game.undo();
-  if (u) { labels[u.color].pop(); lastMove = null; selected = null; draw(); renderDots(); startClock(); }
+  if (!u) return;
+  reset();
+  if (labels.length > game.history().length) labels.pop();
+  last = null;
+  draw();
+  dots(u.color);
+  startClock();
 };
-document.getElementById('newgame').onclick = () => {
-  game.reset(); labels = {w:[], b:[]}; clocks = {w:300, b:300};
-  lastMove = null; selected = null; draw(); renderDots(); startClock();
+$('newgame').onclick = () => {
+  reset();
+  game.reset();
+  labels = [];
+  clocks = {w:300, b:300};
+  last = null;
+  draw();
+  dots('w');
+  startClock();
 };
 
-draw(); startClock();
+draw();
+startClock();
 </script>
 </body>
 </html>
