@@ -27,7 +27,17 @@
   #status { margin:10px; min-height:22px; font-size:15px; }
   #buttons { display:flex; gap:8px; margin-bottom:12px; }
   button { background:#333; color:#eee; border:0; padding:10px 14px; border-radius:8px; font-size:14px; }
-    #promo { position:fixed; inset:0; background:#000a; display:none; align-items:center; justify-content:center; z-index:10; }
+  .clock { width:min(96vw,480px); display:flex; justify-content:space-between; align-items:center; padding:6px 10px; font-variant-numeric:tabular-nums; }
+  .clock .who { font-size:13px; opacity:.7; }
+  .clock .time { font-size:26px; font-weight:700; padding:4px 12px; border-radius:8px; background:#333; }
+  .clock.active .time { background:#81b64c; color:#fff; }
+  .clock.low .time { background:#ca3431; color:#fff; }
+  #formats { display:flex; flex-wrap:wrap; gap:8px; justify-content:center; margin:10px; max-width:480px; }
+  #formats button.sel { background:#81b64c; }
+  #custom { display:none; gap:6px; align-items:center; margin-bottom:8px; }
+  #custom.show { display:flex; }
+  #custom input { width:60px; padding:8px; border-radius:6px; border:0; font-size:14px; }
+  #promo { position:fixed; inset:0; background:#000a; display:none; align-items:center; justify-content:center; z-index:10; }
   #promo.show { display:flex; }
   #promo div { background:#2b2b2b; padding:14px; border-radius:12px; display:flex; gap:10px; }
   #promo button { font-size:44px; padding:6px 12px; background:#444; }
@@ -35,12 +45,26 @@
 </head>
 <body>
 <div id="topbar"><div id="turn">White to move</div><div id="badge"></div></div>
+<div class="clock" id="clockTop"><span class="who">Black</span><span class="time" id="tBlack">--:--</span></div>
 <div id="board"></div>
+<div class="clock" id="clockBottom"><span class="who">White</span><span class="time" id="tWhite">--:--</span></div>
 <div id="status"></div>
+<div id="formats">
+  <button data-m="1" data-i="0">Bullet 1+0</button>
+  <button data-m="1" data-i="1">Bullet 1+1</button>
+  <button data-m="3" data-i="0">Blitz 3+0</button>
+  <button data-m="3" data-i="2">Blitz 3+2</button>
+  <button data-m="5" data-i="0">Blitz 5+0</button>
+  <button data-m="10" data-i="0">Rapid 10+0</button>
+  <button data-m="15" data-i="10">Rapid 15+10</button>
+  <button data-m="30" data-i="0">Classical 30+0</button>
+  <button data-m="0" data-i="0">No clock</button>
+  <button id="customBtn">Custom</button>
+</div>
+<div id="custom">Minutes <input id="cMin" type="number" value="5" min="0"> Plus <input id="cInc" type="number" value="0" min="0"> <button id="cGo">Set</button></div>
 <div id="promo"><div></div></div>
-  <div id="buttons"><button id="newgame">New game</button><button id="undo">Undo</button></div>
+<div id="buttons"><button id="newgame">New game</button><button id="undo">Undo</button></div>
 <script>
-// Board: array of 64, index 0 = a8 ... 63 = h1. Pieces: 'P','N','B','R','Q','K' white, lowercase black. null = empty.
 const GLYPH = {P:'♙',N:'♘',B:'♗',R:'♖',Q:'♕',K:'♔',p:'♟',n:'♞',b:'♝',r:'♜',q:'♛',k:'♚'};
 function startState(){
   const rows = ['rnbqkbnr','pppppppp','........','........','........','........','PPPPPPPP','RNBQKBNR'];
@@ -157,8 +181,8 @@ function toFEN(st){
 }
 const sqName = i => 'abcdefgh'[i&7] + (8-(i>>3));
 const moveUci = m => sqName(m.from)+sqName(m.to)+(m.promo ? m.promo.toLowerCase() : '');
-                                           </script>
-                                           <script>
+        </script>
+        <script>
 // ---------- Stockfish worker ----------
 let sf = null, sfReady = false, pending = null;
 function startEngine(){
@@ -177,7 +201,6 @@ function onEngine(line){
     if (/^bestmove/.test(line)){ const p = pending; pending = null; p.resolve({score:p.score, best:p.best}); }
   }
 }
-// Ask for the score from the side-to-move's view. Very short search so bullet feels instant.
 function evaluate(fen, ms=120){
   return new Promise(resolve => {
     if (!sfReady){ resolve(null); return; }
@@ -192,6 +215,46 @@ function evaluate(fen, ms=120){
 let st = startState(), history = [], selected = -1, hints = [], busy = false;
 const boardEl = document.getElementById('board'), badgeEl = document.getElementById('badge'), statusEl = document.getElementById('status'), turnEl = document.getElementById('turn');
 
+// ---------- Clocks ----------
+let clock = { on:false, w:0, b:0, inc:0, last:0, timer:null, over:false };
+function fmt(ms){
+  ms = Math.max(0, ms);
+  if (ms < 20000){ const s = Math.floor(ms/1000), t = Math.floor((ms%1000)/100); return s + '.' + t; }
+  const s = Math.ceil(ms/1000), m = Math.floor(s/60);
+  return m + ':' + String(s%60).padStart(2,'0');
+}
+function showClocks(){
+  const now = Date.now();
+  let w = clock.w, b = clock.b;
+  if (clock.on && !clock.over && clock.last){ const used = now - clock.last; if (st.turn==='w') w -= used; else b -= used; }
+  document.getElementById('tWhite').textContent = clock.on ? fmt(w) : '--:--';
+  document.getElementById('tBlack').textContent = clock.on ? fmt(b) : '--:--';
+  document.getElementById('clockBottom').className = 'clock' + (st.turn==='w' && clock.on && !clock.over ? ' active' : '') + (clock.on && w < 10000 ? ' low' : '');
+  document.getElementById('clockTop').className = 'clock' + (st.turn==='b' && clock.on && !clock.over ? ' active' : '') + (clock.on && b < 10000 ? ' low' : '');
+  if (clock.on && !clock.over && (w <= 0 || b <= 0)){
+    clock.over = true; clearInterval(clock.timer);
+    statusEl.textContent = (w <= 0 ? 'White' : 'Black') + ' ran out of time. ' + (w <= 0 ? 'Black' : 'White') + ' wins.';
+  }
+}
+function setFormat(mins, inc){
+  clearInterval(clock.timer);
+  clock = { on: mins > 0, w: mins*60000, b: mins*60000, inc: inc*1000, last: 0, timer: null, over: false };
+  st = startState(); history = []; selected = -1; hints = []; statusEl.textContent = '';
+  render(); showClocks();
+}
+function clockMoved(mover){
+  if (!clock.on || clock.over) return;
+  const now = Date.now();
+  if (clock.last){
+    const used = now - clock.last;
+    if (mover==='w') clock.w = clock.w - used + clock.inc; else clock.b = clock.b - used + clock.inc;
+  }
+  clock.last = now;
+  if (!clock.timer) clock.timer = setInterval(showClocks, 100);
+  showClocks();
+}
+
+// ---------- Labels ----------
 const LABELS = {
   brilliant:{t:'Brilliant !!', bg:'#1baca6', ic:'!!'},
   great:{t:'Great !', bg:'#5b8bb2', ic:'!'},
@@ -202,9 +265,8 @@ const LABELS = {
   miss:{t:'Miss', bg:'#ee6b55', ic:'✗'},
   blunder:{t:'Blunder', bg:'#ca3431', ic:'??'}
 };
-// Decide a label from how many centipawns the mover lost versus the best move.
-function classify(loss, wasBest, gainedMaterialSac){
-  if (wasBest && gainedMaterialSac) return 'brilliant';
+function classify(loss, wasBest, sac){
+  if (wasBest && sac) return 'brilliant';
   if (wasBest) return 'great';
   if (loss <= 15) return 'excellent';
   if (loss <= 50) return 'good';
@@ -246,11 +308,11 @@ function flash(label, sq){
 }
 
 function tap(i){
-  if (busy) return;
+  if (busy || clock.over) return;
   const p = st.board[i];
   if (selected >= 0){
     const mv = legalMoves(st, selected).filter(m => m.to === i);
-        if (mv.length){
+    if (mv.length){
       if (mv[0].promo){ askPromo(mv); return; }
       play(mv[0]); return;
     }
@@ -259,9 +321,7 @@ function tap(i){
   else { selected = -1; hints = []; }
   render();
 }
-
-
-  function askPromo(mv){
+function askPromo(mv){
   const box = document.querySelector('#promo div'), wrap = document.getElementById('promo');
   box.innerHTML = '';
   const white = st.turn === 'w';
@@ -273,22 +333,22 @@ function tap(i){
   });
   wrap.classList.add('show');
 }
-                                             async function play(m){
+async function play(m){
   busy = true;
   const before = st, mover = st.turn, beforeFen = toFEN(before);
   const next = applyMove(before, m);
+  clockMoved(mover);
   history.push(before);
   st = next; selected = -1; hints = [];
-  render();
+  render(); showClocks();
   checkEnd();
-  // Judge the move with Stockfish without blocking the next move.
   busy = false;
   judge(beforeFen, m, before, next, mover);
 }
 async function judge(beforeFen, m, before, after, mover){
-  const bestRes = await evaluate(beforeFen);      // best play from mover's view
+  const bestRes = await evaluate(beforeFen);
   if (!bestRes) return;
-  const afterRes = await evaluate(toFEN(after));  // opponent's view after the move
+  const afterRes = await evaluate(toFEN(after));
   if (!afterRes) return;
   const bestScore = bestRes.score, playedScore = -afterRes.score;
   const loss = Math.max(0, bestScore - playedScore);
@@ -299,14 +359,25 @@ async function judge(beforeFen, m, before, after, mover){
 function checkEnd(){
   const moves = legalMoves(st);
   if (!moves.length){
+    clock.over = true; clearInterval(clock.timer);
     statusEl.textContent = inCheck(st, st.turn) ? 'Checkmate. ' + (st.turn==='w' ? 'Black' : 'White') + ' wins.' : 'Stalemate. Draw.';
-  } else if (st.half >= 100){ statusEl.textContent = 'Draw by fifty-move rule.'; }
+  } else if (st.half >= 100){ clock.over = true; clearInterval(clock.timer); statusEl.textContent = 'Draw by fifty-move rule.'; }
   else statusEl.textContent = inCheck(st, st.turn) ? 'Check!' : '';
 }
-document.getElementById('newgame').onclick = () => { st = startState(); history = []; selected = -1; hints = []; statusEl.textContent = ''; render(); };
-document.getElementById('undo').onclick = () => { if (history.length){ st = history.pop(); selected = -1; hints = []; statusEl.textContent = ''; render(); } };
+document.getElementById('newgame').onclick = () => {
+  const base = document.querySelector('#formats button.sel');
+  if (base && base.dataset.m) setFormat(+base.dataset.m, +base.dataset.i);
+  else { st = startState(); history = []; selected = -1; hints = []; statusEl.textContent = ''; render(); }
+};
+document.getElementById('undo').onclick = () => { if (history.length && !clock.over){ st = history.pop(); selected = -1; hints = []; statusEl.textContent = ''; render(); showClocks(); } };
+document.querySelectorAll('#formats button[data-m]').forEach(b => b.onclick = () => {
+  document.querySelectorAll('#formats button').forEach(x => x.classList.remove('sel'));
+  b.classList.add('sel'); setFormat(+b.dataset.m, +b.dataset.i);
+});
+document.getElementById('customBtn').onclick = () => document.getElementById('custom').classList.toggle('show');
+document.getElementById('cGo').onclick = () => setFormat(+document.getElementById('cMin').value || 0, +document.getElementById('cInc').value || 0);
 startEngine();
-render();
+render(); showClocks();
 </script>
 </body>
-</html>
+</html>2
