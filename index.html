@@ -250,7 +250,10 @@ function tap(i){
   const p = st.board[i];
   if (selected >= 0){
     const mv = legalMoves(st, selected).filter(m => m.to === i);
-    if (mv.length){ play(mv.find(m => !m.promo || m.promo==='Q') || mv[0]); return; }
+        if (mv.length){
+      if (mv[0].promo){ askPromo(mv); return; }
+      play(mv[0]); return;
+    }
   }
   if (p && colorOf(p) === st.turn){ selected = i; hints = legalMoves(st, i).map(m => m.to); }
   else { selected = -1; hints = []; }
