@@ -233,6 +233,7 @@ function showClocks(){
   document.getElementById('clockTop').className = 'clock' + (st.turn==='b' && clock.on && !clock.over ? ' active' : '') + (clock.on && b < 10000 ? ' low' : '');
   if (clock.on && !clock.over && (w <= 0 || b <= 0)){
     clock.over = true; clearInterval(clock.timer);
+    playSound('flag');
     statusEl.textContent = (w <= 0 ? 'White' : 'Black') + ' ran out of time. ' + (w <= 0 ? 'Black' : 'White') + ' wins.';
   }
 }
@@ -376,7 +377,8 @@ document.querySelectorAll('#formats button[data-m]').forEach(b => b.onclick = ()
 });
 document.getElementById('customBtn').onclick = () => document.getElementById('custom').classList.toggle('show');
 document.getElementById('cGo').onclick = () => setFormat(+document.getElementById('cMin').value || 0, +document.getElementById('cInc').value || 0);
-startEngine();
+document.getElementById('mute').onclick = () => { soundOn = !soundOn; document.getElementById('mute').textContent = soundOn ? 'Sound on' : 'Sound off'; };
+          startEngine();
 render(); showClocks();
 </script>
 </body>
