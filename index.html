@@ -215,8 +215,8 @@ function toFEN(st){
 }
 const sqName = i => 'abcdefgh'[i&7] + (8-(i>>3));
 const moveUci = m => sqName(m.from)+sqName(m.to)+(m.promo ? m.promo.toLowerCase() : '');
-</script>
-<script>
+      </script>
+      <script>
 // ---------- Stockfish worker ----------
 let sf = null, sfReady = false, pending = null;
 function startEngine(){
@@ -253,7 +253,7 @@ const boardEl = document.getElementById('board'), badgeEl = document.getElementB
 let net = { peer:null, conn:null, color:null, on:false };
 const onlineMsg = t => { document.getElementById('onlineMsg').textContent = t; };
 function randCode(){ const a = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; let s = ''; for (let i=0;i<6;i++) s += a[Math.floor(Math.random()*a.length)]; return s; }
-function applyFlip(){ boardEl.style.transform = net.color === 'b' ? 'rotate(180deg)' : ''; boardEl.querySelectorAll('.sq').forEach(s => s.style.transform = net.color === 'b' ? 'rotate(180deg)' : ''); document.getElementById('clockTop').querySelector('.who').textContent = net.color === 'b' ? 'White' : 'Black'; document.getElementById('clockBottom').querySelector('.who').textContent = net.color === 'b' ? 'Black' : 'White'; }
+function applyFlip(){ boardEl.style.transform = net.color === 'b' ? 'rotate(180deg)' : ''; boardEl.querySelectorAll('.sq').forEach(s => s.style.transform = net.color === 'b' ? 'rotate(180deg)' : ''); document.getElementById('clockTop').querySelector('.who').textContent = net.color === 'b' ? 'White' : 'Black'; document.getElementById('clockBottom').querySelector('.who').textContent = net.color === 'b' ? 'Black' : 'White'; showClocks(); }
 function send(msg){ if (net.conn && net.conn.open) net.conn.send(msg); }
 function wireConn(conn){
   net.conn = conn;
@@ -303,11 +303,12 @@ let moveLog = [];   // each entry: {before, move, mover}
 function winPct(cp){ return 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * cp)) - 1); }
 function moveAccuracy(winBefore, winAfter){
   const drop = Math.max(0, winBefore - winAfter);
-  return Math.max(0, Math.min(100, 103.1668 * Math.exp(-0.04354 * drop) - 3.1669));
+  // harsher than before so blunders cost a lot
+  return Math.max(0, Math.min(100, 103.1668 * Math.exp(-0.085 * drop) - 3.1669));
 }
 function estimateElo(acc){
-  // rough guess from average accuracy; real strength varies a lot
-  const e = 300 + (acc / 100) * 2300 * Math.pow(acc / 100, 1.6);
+  // rough guess from average accuracy; steeper so only very clean games score high. To be tuned on real games.
+  const e = 300 + 2200 * Math.pow(Math.max(0, acc) / 100, 3.2);
   return Math.round(Math.max(300, Math.min(2800, e)) / 50) * 50;
 }
 function showAnalysisButton(){ if (moveLog.length >= 2) document.getElementById('analyzeBtn').style.display = ''; }
@@ -326,7 +327,9 @@ async function runAnalysis(){
       const bestCp = best.score, playedCp = -aft.score;
       const loss = Math.max(0, bestCp - playedCp);
       const wasBest = best.best === moveUci(e.move) || loss <= 5;
-      const sac = wasBest && matSum(after, e.mover) < matSum(e.before, e.mover) - 2 && playedCp > -50;
+      const opp = e.mover === 'w' ? 'b' : 'w';
+      const gave = matSum(e.before, e.mover) - matSum(after, e.mover), gotBack = matSum(e.before, opp) - matSum(after, opp);
+      const sac = (gave - gotBack) >= 2 && playedCp > -50;
       const lab = classify(loss, wasBest, sac);
       const s = stats[e.mover];
       s.acc.push(moveAccuracy(winPct(bestCp), winPct(playedCp)));
@@ -338,7 +341,9 @@ async function runAnalysis(){
   const avg = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0;
   const order = ['brilliant','great','excellent','good','inaccuracy','mistake','miss','blunder'];
   const side = c => {
-    const s = stats[c], acc = avg(s.acc);
+    const s = stats[c];
+    const pen = (s.labels.blunder || 0) * 10 + (s.labels.miss || 0) * 6 + (s.labels.mistake || 0) * 3 + (s.labels.inaccuracy || 0) * 1;
+    const acc = Math.max(0, avg(s.acc) - pen);
     const rows = order.map(k => '<div class="lab"><span style="color:' + LABELS[k].bg + '">' + LABELS[k].t + '</span><span>' + (s.labels[k] || 0) + '</span></div>').join('');
     return '<div><div class="sub">' + (c==='w' ? 'White' : 'Black') + '</div><div class="big">' + acc.toFixed(1) + '</div><div class="sub">accuracy</div><div class="sub" style="margin:6px 0">about ' + estimateElo(acc) + '</div>' + rows + '</div>';
   };
@@ -404,10 +409,12 @@ function showClocks(){
   const now = Date.now();
   let w = clock.w, b = clock.b;
   if (clock.on && !clock.over && clock.last){ const used = now - clock.last; if (st.turn==='w') w -= used; else b -= used; }
-  document.getElementById('tWhite').textContent = clock.on ? fmt(w) : '--:--';
-  document.getElementById('tBlack').textContent = clock.on ? fmt(b) : '--:--';
-  document.getElementById('clockBottom').className = 'clock' + (st.turn==='w' && clock.on && !clock.over ? ' active' : '') + (clock.on && w < 10000 ? ' low' : '');
-  document.getElementById('clockTop').className = 'clock' + (st.turn==='b' && clock.on && !clock.over ? ' active' : '') + (clock.on && b < 10000 ? ' low' : '');
+  const flipped = net.color === 'b';
+  const mine = flipped ? b : w, theirs = flipped ? w : b, mineColor = flipped ? 'b' : 'w', theirColor = flipped ? 'w' : 'b';
+  document.getElementById('tWhite').textContent = clock.on ? fmt(mine) : '--:--';
+  document.getElementById('tBlack').textContent = clock.on ? fmt(theirs) : '--:--';
+  document.getElementById('clockBottom').className = 'clock' + (st.turn===mineColor && clock.on && !clock.over ? ' active' : '') + (clock.on && mine < 10000 ? ' low' : '');
+  document.getElementById('clockTop').className = 'clock' + (st.turn===theirColor && clock.on && !clock.over ? ' active' : '') + (clock.on && theirs < 10000 ? ' low' : '');
   if (clock.on && !clock.over && (w <= 0 || b <= 0)){
     clock.over = true; clearInterval(clock.timer);
     playSound('flag');
@@ -445,7 +452,8 @@ const LABELS = {
   blunder:{t:'Blunder', bg:'#ca3431', ic:'??'}
 };
 function classify(loss, wasBest, sac){
-  if (wasBest && sac) return 'brilliant';
+  // Brilliant: gives up material, loses almost nothing, still fine. Need not be the engine's first choice.
+  if (sac && loss <= 40) return 'brilliant';
   if (wasBest) return 'great';
   if (loss <= 15) return 'excellent';
   if (loss <= 50) return 'good';
@@ -539,7 +547,9 @@ async function judge(beforeFen, m, before, after, mover){
   const bestScore = bestRes.score, playedScore = -afterRes.score;
   const loss = Math.max(0, bestScore - playedScore);
   const wasBest = bestRes.best === moveUci(m) || loss <= 5;
-  const sac = wasBest && matSum(after, mover) < matSum(before, mover) - 2 && playedScore > -50;
+  const gave = matSum(before, mover) - matSum(after, mover);
+  const gotBack = matSum(before, mover === 'w' ? 'b' : 'w') - matSum(after, mover === 'w' ? 'b' : 'w');
+  const sac = (gave - gotBack) >= 2 && playedScore > -50;
   flash(classify(loss, wasBest, sac), m.to);
 }
 function checkEnd(){
@@ -570,14 +580,4 @@ document.getElementById('mute').onclick = () => { soundOn = !soundOn; document.g
 document.getElementById('analyzeBtn').onclick = runAnalysis;
 document.getElementById('onlineBtn').onclick = () => document.getElementById('online').classList.toggle('show');
 document.getElementById('createRoom').onclick = createRoom;
-document.getElementById('joinRoom').onclick = joinRoom;
-document.getElementById('leaveRoom').onclick = leaveRoom;
-document.getElementById('themeBtn').onclick = () => document.getElementById('themes').classList.toggle('show');
-document.querySelectorAll('[data-board]').forEach(x => x.onclick = () => { themeB = x.dataset.board; applyTheme(themeB, themeP); });
-document.querySelectorAll('[data-pieces]').forEach(x => x.onclick = () => { themeP = x.dataset.pieces; applyTheme(themeB, themeP); });
-applyTheme(themeB, themeP);
-startEngine();
-render(); showClocks();
-</script>
-</body>
-</html>
+document.getElementById('joinR
