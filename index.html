@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
 <title>Chess with live move feedback</title>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
 <style>
   :root { --light:#f0d9b5; --dark:#b58863; --bg:#1e1e1e; --wfill:#ffffff; --wline:#000000; --bfill:#111111; --bline:#ffffff; }
   * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
@@ -22,6 +23,12 @@
   @keyframes glow { from { box-shadow:inset 0 0 0 100px var(--glowcolor,#fff8); } to { box-shadow:inset 0 0 0 100px transparent; } }
   .w { color:var(--wfill); text-shadow:0 0 2px var(--wline),0 0 2px var(--wline),0 0 3px var(--wline); }
   .b { color:var(--bfill); text-shadow:0 0 2px var(--bline),0 0 1px var(--bline); }
+  #online { display:none; flex-direction:column; gap:8px; background:#2b2b2b; padding:12px; border-radius:10px; margin-bottom:10px; width:min(96vw,480px); }
+  #online.show { display:flex; }
+  #online .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  #online input { padding:10px; border-radius:6px; border:0; font-size:16px; width:130px; text-transform:uppercase; }
+  #onlineMsg { font-size:13px; opacity:.85; min-height:18px; }
+  #roomCode { font-size:22px; font-weight:800; letter-spacing:3px; }
   #analysis { display:none; position:fixed; inset:0; background:#000c; z-index:20; align-items:center; justify-content:center; padding:12px; }
   #analysis.show { display:flex; }
   #analysisBox { background:#2b2b2b; border-radius:14px; padding:16px; width:min(96vw,440px); max-height:92vh; overflow:auto; }
@@ -80,12 +87,17 @@
 </div>
 <div id="custom">Minutes <input id="cMin" type="number" value="5" min="0"> Plus <input id="cInc" type="number" value="0" min="0"> <button id="cGo">Set</button></div>
 <div id="promo"><div></div></div>
+<div id="online">
+  <div class="row"><button id="createRoom">Create room</button><span id="roomCode"></span></div>
+  <div class="row"><input id="joinCode" maxlength="6" placeholder="Code"><button id="joinRoom">Join</button><button id="leaveRoom">Leave</button></div>
+  <div id="onlineMsg">Create a room and send the code to your friend, or type a code to join.</div>
+</div>
 <div id="analysis"><div id="analysisBox"></div></div>
 <div id="themes">
   <div class="row"><span>Board</span><button data-board="classic">Classic</button><button data-board="green">Green</button><button data-board="blue">Blue</button><button data-board="gray">Gray</button><button data-board="purple">Purple</button></div>
   <div class="row"><span>Pieces</span><button data-pieces="classic">Classic</button><button data-pieces="gold">Gold and dark</button><button data-pieces="red">Red and blue</button><button data-pieces="mono">Plain</button></div>
 </div>
-<div id="buttons"><button id="newgame">New game</button><button id="undo">Undo</button><button id="mute">Sound on</button><button id="themeBtn">Themes</button><button id="analyzeBtn" style="display:none">Analysis</button></div>
+<div id="buttons"><button id="newgame">New game</button><button id="undo">Undo</button><button id="mute">Sound on</button><button id="themeBtn">Themes</button><button id="onlineBtn">Play online</button><button id="analyzeBtn" style="display:none">Analysis</button></div>
 <script>
 const GLYPH = {P:'♙',N:'♘',B:'♗',R:'♖',Q:'♕',K:'♔',p:'♟',n:'♞',b:'♝',r:'♜',q:'♛',k:'♚'};
 function startState(){
@@ -236,6 +248,55 @@ function evaluate(fen, ms=120){
 // ---------- Game state ----------
 let st = startState(), history = [], selected = -1, hints = [], busy = false;
 const boardEl = document.getElementById('board'), badgeEl = document.getElementById('badge'), statusEl = document.getElementById('status'), turnEl = document.getElementById('turn');
+
+// ---------- Online play ----------
+let net = { peer:null, conn:null, color:null, on:false };
+const onlineMsg = t => { document.getElementById('onlineMsg').textContent = t; };
+function randCode(){ const a = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; let s = ''; for (let i=0;i<6;i++) s += a[Math.floor(Math.random()*a.length)]; return s; }
+function applyFlip(){ boardEl.style.transform = net.color === 'b' ? 'rotate(180deg)' : ''; boardEl.querySelectorAll('.sq').forEach(s => s.style.transform = net.color === 'b' ? 'rotate(180deg)' : ''); document.getElementById('clockTop').querySelector('.who').textContent = net.color === 'b' ? 'White' : 'Black'; document.getElementById('clockBottom').querySelector('.who').textContent = net.color === 'b' ? 'Black' : 'White'; }
+function send(msg){ if (net.conn && net.conn.open) net.conn.send(msg); }
+function wireConn(conn){
+  net.conn = conn;
+  conn.on('open', () => {
+    net.on = true;
+    onlineMsg('Connected. You play ' + (net.color === 'w' ? 'White' : 'Black') + '.');
+    if (net.color === 'w'){ const base = document.querySelector('#formats button.sel'); const m = base ? +base.dataset.m : 0, i = base ? +base.dataset.i : 0; setFormat(m, i); send({t:'start', m, i}); }
+    moveLog = []; applyFlip(); render();
+  });
+  conn.on('data', d => {
+    if (d.t === 'start'){ setFormat(d.m, d.i); moveLog = []; applyFlip(); render(); }
+    else if (d.t === 'move'){
+      const mv = legalMoves(st).find(x => x.from === d.from && x.to === d.to && (x.promo || '') === (d.promo || ''));
+      if (mv) play(mv, true);
+    }
+    else if (d.t === 'newgame'){ setFormat(d.m, d.i); moveLog = []; applyFlip(); render(); }
+  });
+  conn.on('close', () => { net.on = false; onlineMsg('Your friend left.'); });
+}
+function createRoom(){
+  if (typeof Peer === 'undefined'){ onlineMsg('Online play could not load. Check your internet.'); return; }
+  const code = randCode();
+  net.color = 'w';
+  net.peer = new Peer('chesslive-' + code);
+  net.peer.on('open', () => { document.getElementById('roomCode').textContent = code; onlineMsg('Send this code to your friend. Waiting...'); });
+  net.peer.on('connection', c => wireConn(c));
+  net.peer.on('error', e => onlineMsg('Problem: ' + e.type + '. Try again.'));
+}
+function joinRoom(){
+  if (typeof Peer === 'undefined'){ onlineMsg('Online play could not load. Check your internet.'); return; }
+  const code = document.getElementById('joinCode').value.trim().toUpperCase();
+  if (code.length < 4){ onlineMsg('Type the code first.'); return; }
+  net.color = 'b';
+  net.peer = new Peer();
+  net.peer.on('open', () => { onlineMsg('Connecting...'); wireConn(net.peer.connect('chesslive-' + code)); });
+  net.peer.on('error', e => onlineMsg('Problem: ' + e.type + '. Check the code and try again.'));
+}
+function leaveRoom(){
+  try { if (net.conn) net.conn.close(); if (net.peer) net.peer.destroy(); } catch (e) {}
+  net = { peer:null, conn:null, color:null, on:false };
+  document.getElementById('roomCode').textContent = '';
+  boardEl.style.transform = ''; render(); applyFlip(); onlineMsg('Left the room.');
+}
 
 // ---------- Analysis ----------
 let moveLog = [];   // each entry: {before, move, mover}
@@ -409,6 +470,7 @@ function render(){
     boardEl.appendChild(d);
   }
   turnEl.textContent = (st.turn==='w' ? 'White' : 'Black') + ' to move';
+  if (net.color === 'b'){ boardEl.style.transform = 'rotate(180deg)'; boardEl.querySelectorAll('.sq').forEach(s => s.style.transform = 'rotate(180deg)'); }
 }
 let badgeTimer = null;
 function flash(label, sq){
@@ -427,6 +489,7 @@ function flash(label, sq){
 
 function tap(i){
   if (busy || clock.over) return;
+  if (net.on && st.turn !== net.color) return;
   const p = st.board[i];
   if (selected >= 0){
     const mv = legalMoves(st, selected).filter(m => m.to === i);
@@ -451,8 +514,9 @@ function askPromo(mv){
   });
   wrap.classList.add('show');
 }
-async function play(m){
+async function play(m, fromNet){
   busy = true;
+  if (net.on && !fromNet) send({t:'move', from:m.from, to:m.to, promo:m.promo || ''});
   const before = st, mover = st.turn, beforeFen = toFEN(before);
   const next = applyMove(before, m);
   clockMoved(mover);
@@ -489,11 +553,13 @@ function checkEnd(){
 }
 document.getElementById('newgame').onclick = () => {
   moveLog = []; document.getElementById('analyzeBtn').style.display = 'none';
+  if (net.on && net.color !== 'w'){ onlineMsg('Only the host (White) can start a new game.'); return; }
+  if (net.on){ const b = document.querySelector('#formats button.sel'); send({t:'newgame', m: b ? +b.dataset.m : 0, i: b ? +b.dataset.i : 0}); }
   const base = document.querySelector('#formats button.sel');
   if (base && base.dataset.m) setFormat(+base.dataset.m, +base.dataset.i);
   else { st = startState(); history = []; selected = -1; hints = []; statusEl.textContent = ''; render(); }
 };
-document.getElementById('undo').onclick = () => { if (history.length && !clock.over){ moveLog.pop(); st = history.pop(); selected = -1; hints = []; statusEl.textContent = ''; render(); showClocks(); } };
+document.getElementById('undo').onclick = () => { if (net.on) return; if (history.length && !clock.over){ moveLog.pop(); st = history.pop(); selected = -1; hints = []; statusEl.textContent = ''; render(); showClocks(); } };
 document.querySelectorAll('#formats button[data-m]').forEach(b => b.onclick = () => {
   document.querySelectorAll('#formats button').forEach(x => x.classList.remove('sel'));
   b.classList.add('sel'); setFormat(+b.dataset.m, +b.dataset.i);
@@ -502,6 +568,10 @@ document.getElementById('customBtn').onclick = () => document.getElementById('cu
 document.getElementById('cGo').onclick = () => setFormat(+document.getElementById('cMin').value || 0, +document.getElementById('cInc').value || 0);
 document.getElementById('mute').onclick = () => { soundOn = !soundOn; document.getElementById('mute').textContent = soundOn ? 'Sound on' : 'Sound off'; };
 document.getElementById('analyzeBtn').onclick = runAnalysis;
+document.getElementById('onlineBtn').onclick = () => document.getElementById('online').classList.toggle('show');
+document.getElementById('createRoom').onclick = createRoom;
+document.getElementById('joinRoom').onclick = joinRoom;
+document.getElementById('leaveRoom').onclick = leaveRoom;
 document.getElementById('themeBtn').onclick = () => document.getElementById('themes').classList.toggle('show');
 document.querySelectorAll('[data-board]').forEach(x => x.onclick = () => { themeB = x.dataset.board; applyTheme(themeB, themeP); });
 document.querySelectorAll('[data-pieces]').forEach(x => x.onclick = () => { themeP = x.dataset.pieces; applyTheme(themeB, themeP); });
