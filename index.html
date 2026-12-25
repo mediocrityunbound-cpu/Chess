@@ -22,6 +22,18 @@
   @keyframes glow { from { box-shadow:inset 0 0 0 100px var(--glowcolor,#fff8); } to { box-shadow:inset 0 0 0 100px transparent; } }
   .w { color:var(--wfill); text-shadow:0 0 2px var(--wline),0 0 2px var(--wline),0 0 3px var(--wline); }
   .b { color:var(--bfill); text-shadow:0 0 2px var(--bline),0 0 1px var(--bline); }
+  #analysis { display:none; position:fixed; inset:0; background:#000c; z-index:20; align-items:center; justify-content:center; padding:12px; }
+  #analysis.show { display:flex; }
+  #analysisBox { background:#2b2b2b; border-radius:14px; padding:16px; width:min(96vw,440px); max-height:92vh; overflow:auto; }
+  #analysisBox h2 { margin:0 0 10px; font-size:20px; }
+  .acc { display:flex; gap:10px; margin-bottom:12px; }
+  .acc div { flex:1; background:#1e1e1e; border-radius:10px; padding:10px; text-align:center; }
+  .acc .big { font-size:32px; font-weight:800; }
+  .acc .sub { font-size:12px; opacity:.7; }
+  .lab { display:flex; justify-content:space-between; font-size:13px; padding:2px 0; }
+  #progress { height:8px; background:#444; border-radius:4px; overflow:hidden; margin:10px 0; }
+  #progress div { height:100%; width:0; background:#81b64c; }
+  #aNote { font-size:12px; opacity:.7; margin-top:8px; }
   #themes { display:none; flex-direction:column; gap:8px; background:#2b2b2b; padding:12px; border-radius:10px; margin-bottom:10px; width:min(96vw,480px); }
   #themes.show { display:flex; }
   #themes .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
@@ -68,11 +80,12 @@
 </div>
 <div id="custom">Minutes <input id="cMin" type="number" value="5" min="0"> Plus <input id="cInc" type="number" value="0" min="0"> <button id="cGo">Set</button></div>
 <div id="promo"><div></div></div>
+<div id="analysis"><div id="analysisBox"></div></div>
 <div id="themes">
   <div class="row"><span>Board</span><button data-board="classic">Classic</button><button data-board="green">Green</button><button data-board="blue">Blue</button><button data-board="gray">Gray</button><button data-board="purple">Purple</button></div>
   <div class="row"><span>Pieces</span><button data-pieces="classic">Classic</button><button data-pieces="gold">Gold and dark</button><button data-pieces="red">Red and blue</button><button data-pieces="mono">Plain</button></div>
 </div>
-<div id="buttons"><button id="newgame">New game</button><button id="undo">Undo</button><button id="mute">Sound on</button><button id="themeBtn">Themes</button></div>
+<div id="buttons"><button id="newgame">New game</button><button id="undo">Undo</button><button id="mute">Sound on</button><button id="themeBtn">Themes</button><button id="analyzeBtn" style="display:none">Analysis</button></div>
 <script>
 const GLYPH = {P:'♙',N:'♘',B:'♗',R:'♖',Q:'♕',K:'♔',p:'♟',n:'♞',b:'♝',r:'♜',q:'♛',k:'♚'};
 function startState(){
@@ -190,8 +203,8 @@ function toFEN(st){
 }
 const sqName = i => 'abcdefgh'[i&7] + (8-(i>>3));
 const moveUci = m => sqName(m.from)+sqName(m.to)+(m.promo ? m.promo.toLowerCase() : '');
-        </script>
-        <script>
+</script>
+<script>
 // ---------- Stockfish worker ----------
 let sf = null, sfReady = false, pending = null;
 function startEngine(){
@@ -223,6 +236,54 @@ function evaluate(fen, ms=120){
 // ---------- Game state ----------
 let st = startState(), history = [], selected = -1, hints = [], busy = false;
 const boardEl = document.getElementById('board'), badgeEl = document.getElementById('badge'), statusEl = document.getElementById('status'), turnEl = document.getElementById('turn');
+
+// ---------- Analysis ----------
+let moveLog = [];   // each entry: {before, move, mover}
+function winPct(cp){ return 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * cp)) - 1); }
+function moveAccuracy(winBefore, winAfter){
+  const drop = Math.max(0, winBefore - winAfter);
+  return Math.max(0, Math.min(100, 103.1668 * Math.exp(-0.04354 * drop) - 3.1669));
+}
+function estimateElo(acc){
+  // rough guess from average accuracy; real strength varies a lot
+  const e = 300 + (acc / 100) * 2300 * Math.pow(acc / 100, 1.6);
+  return Math.round(Math.max(300, Math.min(2800, e)) / 50) * 50;
+}
+function showAnalysisButton(){ if (moveLog.length >= 2) document.getElementById('analyzeBtn').style.display = ''; }
+async function runAnalysis(){
+  const box = document.getElementById('analysisBox'), wrap = document.getElementById('analysis');
+  wrap.classList.add('show');
+  box.innerHTML = '<h2>Analysing game</h2><div id="progress"><div></div></div><div id="pnote">Starting...</div>';
+  const bar = box.querySelector('#progress div'), note = box.querySelector('#pnote');
+  const stats = { w:{acc:[],labels:{}}, b:{acc:[],labels:{}} };
+  for (let i = 0; i < moveLog.length; i++){
+    const e = moveLog[i], fen = toFEN(e.before);
+    const best = await evaluate(fen, 400);
+    const after = applyMove(e.before, e.move);
+    const aft = await evaluate(toFEN(after), 400);
+    if (best && aft){
+      const bestCp = best.score, playedCp = -aft.score;
+      const loss = Math.max(0, bestCp - playedCp);
+      const wasBest = best.best === moveUci(e.move) || loss <= 5;
+      const sac = wasBest && matSum(after, e.mover) < matSum(e.before, e.mover) - 2 && playedCp > -50;
+      const lab = classify(loss, wasBest, sac);
+      const s = stats[e.mover];
+      s.acc.push(moveAccuracy(winPct(bestCp), winPct(playedCp)));
+      s.labels[lab] = (s.labels[lab] || 0) + 1;
+    }
+    bar.style.width = Math.round(((i + 1) / moveLog.length) * 100) + '%';
+    note.textContent = 'Move ' + (i + 1) + ' of ' + moveLog.length;
+  }
+  const avg = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0;
+  const order = ['brilliant','great','excellent','good','inaccuracy','mistake','miss','blunder'];
+  const side = c => {
+    const s = stats[c], acc = avg(s.acc);
+    const rows = order.map(k => '<div class="lab"><span style="color:' + LABELS[k].bg + '">' + LABELS[k].t + '</span><span>' + (s.labels[k] || 0) + '</span></div>').join('');
+    return '<div><div class="sub">' + (c==='w' ? 'White' : 'Black') + '</div><div class="big">' + acc.toFixed(1) + '</div><div class="sub">accuracy</div><div class="sub" style="margin:6px 0">about ' + estimateElo(acc) + '</div>' + rows + '</div>';
+  };
+  box.innerHTML = '<h2>Game analysis</h2><div class="acc">' + side('w') + side('b') + '</div><div id="aNote">The rating is a rough estimate from how well each side played in this one game. Short games are less reliable.</div><p><button id="closeAnalysis">Close</button></p>';
+  document.getElementById('closeAnalysis').onclick = () => wrap.classList.remove('show');
+}
 
 // ---------- Themes ----------
 const BOARDS = { classic:['#f0d9b5','#b58863'], green:['#eeeed2','#769656'], blue:['#dee3e6','#8ca2ad'], gray:['#d9d9d9','#7a7a7a'], purple:['#e8dff0','#8b6bb0'] };
@@ -295,7 +356,8 @@ function showClocks(){
 function setFormat(mins, inc){
   clearInterval(clock.timer);
   clock = { on: mins > 0, w: mins*60000, b: mins*60000, inc: inc*1000, last: 0, timer: null, over: false };
-  st = startState(); history = []; selected = -1; hints = []; statusEl.textContent = '';
+  st = startState(); history = []; moveLog = []; selected = -1; hints = []; statusEl.textContent = '';
+  document.getElementById('analyzeBtn').style.display = 'none';
   render(); showClocks();
 }
 function clockMoved(mover){
@@ -394,6 +456,7 @@ async function play(m){
   const before = st, mover = st.turn, beforeFen = toFEN(before);
   const next = applyMove(before, m);
   clockMoved(mover);
+  moveLog.push({before, move:m, mover});
   history.push(before);
   st = next; selected = -1; hints = [];
   render(); showClocks();
@@ -417,6 +480,7 @@ async function judge(beforeFen, m, before, after, mover){
 }
 function checkEnd(){
   const moves = legalMoves(st);
+  if (!moves.length || st.half >= 100) showAnalysisButton();
   if (!moves.length){
     clock.over = true; clearInterval(clock.timer);
     statusEl.textContent = inCheck(st, st.turn) ? 'Checkmate. ' + (st.turn==='w' ? 'Black' : 'White') + ' wins.' : 'Stalemate. Draw.';
@@ -424,11 +488,12 @@ function checkEnd(){
   else statusEl.textContent = inCheck(st, st.turn) ? 'Check!' : '';
 }
 document.getElementById('newgame').onclick = () => {
+  moveLog = []; document.getElementById('analyzeBtn').style.display = 'none';
   const base = document.querySelector('#formats button.sel');
   if (base && base.dataset.m) setFormat(+base.dataset.m, +base.dataset.i);
   else { st = startState(); history = []; selected = -1; hints = []; statusEl.textContent = ''; render(); }
 };
-document.getElementById('undo').onclick = () => { if (history.length && !clock.over){ st = history.pop(); selected = -1; hints = []; statusEl.textContent = ''; render(); showClocks(); } };
+document.getElementById('undo').onclick = () => { if (history.length && !clock.over){ moveLog.pop(); st = history.pop(); selected = -1; hints = []; statusEl.textContent = ''; render(); showClocks(); } };
 document.querySelectorAll('#formats button[data-m]').forEach(b => b.onclick = () => {
   document.querySelectorAll('#formats button').forEach(x => x.classList.remove('sel'));
   b.classList.add('sel'); setFormat(+b.dataset.m, +b.dataset.i);
@@ -436,6 +501,7 @@ document.querySelectorAll('#formats button[data-m]').forEach(b => b.onclick = ()
 document.getElementById('customBtn').onclick = () => document.getElementById('custom').classList.toggle('show');
 document.getElementById('cGo').onclick = () => setFormat(+document.getElementById('cMin').value || 0, +document.getElementById('cInc').value || 0);
 document.getElementById('mute').onclick = () => { soundOn = !soundOn; document.getElementById('mute').textContent = soundOn ? 'Sound on' : 'Sound off'; };
+document.getElementById('analyzeBtn').onclick = runAnalysis;
 document.getElementById('themeBtn').onclick = () => document.getElementById('themes').classList.toggle('show');
 document.querySelectorAll('[data-board]').forEach(x => x.onclick = () => { themeB = x.dataset.board; applyTheme(themeB, themeP); });
 document.querySelectorAll('[data-pieces]').forEach(x => x.onclick = () => { themeP = x.dataset.pieces; applyTheme(themeB, themeP); });
