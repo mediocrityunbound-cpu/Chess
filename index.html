@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
 <title>Chess with live move feedback</title>
 <style>
-  :root { --light:#f0d9b5; --dark:#b58863; --bg:#1e1e1e; }
+  :root { --light:#f0d9b5; --dark:#b58863; --bg:#1e1e1e; --wfill:#ffffff; --wline:#000000; --bfill:#111111; --bline:#ffffff; }
   * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
   body { margin:0; background:var(--bg); color:#eee; font-family:system-ui,sans-serif; display:flex; flex-direction:column; align-items:center; min-height:100vh; }
   #topbar { width:100%; max-width:480px; display:flex; justify-content:space-between; align-items:center; padding:8px 12px; }
@@ -20,8 +20,13 @@
   .sq.hint::after { content:''; position:absolute; width:26%; height:26%; border-radius:50%; background:rgba(0,0,0,.25); }
   .sq.glow { animation:glow .5s ease-out; }
   @keyframes glow { from { box-shadow:inset 0 0 0 100px var(--glowcolor,#fff8); } to { box-shadow:inset 0 0 0 100px transparent; } }
-  .w { color:#fff; text-shadow:0 0 2px #000,0 0 2px #000,0 0 3px #000; }
-  .b { color:#111; text-shadow:0 0 2px #fff8; }
+  .w { color:var(--wfill); text-shadow:0 0 2px var(--wline),0 0 2px var(--wline),0 0 3px var(--wline); }
+  .b { color:var(--bfill); text-shadow:0 0 2px var(--bline),0 0 1px var(--bline); }
+  #themes { display:none; flex-direction:column; gap:8px; background:#2b2b2b; padding:12px; border-radius:10px; margin-bottom:10px; width:min(96vw,480px); }
+  #themes.show { display:flex; }
+  #themes .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+  #themes .row span { font-size:13px; opacity:.7; width:60px; }
+  #themes button.sel { background:#81b64c; }
   .icon { position:absolute; top:2px; right:3px; font-size:13px; font-weight:800; opacity:0; }
   .icon.show { opacity:1; }
   #status { margin:10px; min-height:22px; font-size:15px; }
@@ -63,9 +68,12 @@
 </div>
 <div id="custom">Minutes <input id="cMin" type="number" value="5" min="0"> Plus <input id="cInc" type="number" value="0" min="0"> <button id="cGo">Set</button></div>
 <div id="promo"><div></div></div>
-<div id="buttons"><button id="newgame">New game</button><button id="undo">Undo</button><button id="mute">Sound on</button></div>
-
-  <script>
+<div id="themes">
+  <div class="row"><span>Board</span><button data-board="classic">Classic</button><button data-board="green">Green</button><button data-board="blue">Blue</button><button data-board="gray">Gray</button><button data-board="purple">Purple</button></div>
+  <div class="row"><span>Pieces</span><button data-pieces="classic">Classic</button><button data-pieces="gold">Gold and dark</button><button data-pieces="red">Red and blue</button><button data-pieces="mono">Plain</button></div>
+</div>
+<div id="buttons"><button id="newgame">New game</button><button id="undo">Undo</button><button id="mute">Sound on</button><button id="themeBtn">Themes</button></div>
+<script>
 const GLYPH = {P:'♙',N:'♘',B:'♗',R:'♖',Q:'♕',K:'♔',p:'♟',n:'♞',b:'♝',r:'♜',q:'♛',k:'♚'};
 function startState(){
   const rows = ['rnbqkbnr','pppppppp','........','........','........','........','PPPPPPPP','RNBQKBNR'];
@@ -182,9 +190,8 @@ function toFEN(st){
 }
 const sqName = i => 'abcdefgh'[i&7] + (8-(i>>3));
 const moveUci = m => sqName(m.from)+sqName(m.to)+(m.promo ? m.promo.toLowerCase() : '');
-                               </script>
-
-  <script>
+        </script>
+        <script>
 // ---------- Stockfish worker ----------
 let sf = null, sfReady = false, pending = null;
 function startEngine(){
@@ -216,6 +223,27 @@ function evaluate(fen, ms=120){
 // ---------- Game state ----------
 let st = startState(), history = [], selected = -1, hints = [], busy = false;
 const boardEl = document.getElementById('board'), badgeEl = document.getElementById('badge'), statusEl = document.getElementById('status'), turnEl = document.getElementById('turn');
+
+// ---------- Themes ----------
+const BOARDS = { classic:['#f0d9b5','#b58863'], green:['#eeeed2','#769656'], blue:['#dee3e6','#8ca2ad'], gray:['#d9d9d9','#7a7a7a'], purple:['#e8dff0','#8b6bb0'] };
+const PIECES = {
+  classic:['#ffffff','#000000','#111111','#ffffff'],
+  gold:['#ffe28a','#5a4300','#2b2b2b','#ffe28a'],
+  red:['#ff8a80','#5a0000','#6aa9ff','#00204d'],
+  mono:['#ffffff','#333333','#222222','#cccccc']
+};
+function applyTheme(b, p){
+  const root = document.documentElement.style;
+  const bc = BOARDS[b] || BOARDS.classic, pc = PIECES[p] || PIECES.classic;
+  root.setProperty('--light', bc[0]); root.setProperty('--dark', bc[1]);
+  root.setProperty('--wfill', pc[0]); root.setProperty('--wline', pc[1]);
+  root.setProperty('--bfill', pc[2]); root.setProperty('--bline', pc[3]);
+  document.querySelectorAll('[data-board]').forEach(x => x.classList.toggle('sel', x.dataset.board === b));
+  document.querySelectorAll('[data-pieces]').forEach(x => x.classList.toggle('sel', x.dataset.pieces === p));
+  try { localStorage.setItem('chessBoard', b); localStorage.setItem('chessPieces', p); } catch (e) {}
+}
+let themeB = 'classic', themeP = 'classic';
+try { themeB = localStorage.getItem('chessBoard') || 'classic'; themeP = localStorage.getItem('chessPieces') || 'classic'; } catch (e) {}
 
 // ---------- Sounds ----------
 let audioCtx = null, soundOn = true;
@@ -408,6 +436,10 @@ document.querySelectorAll('#formats button[data-m]').forEach(b => b.onclick = ()
 document.getElementById('customBtn').onclick = () => document.getElementById('custom').classList.toggle('show');
 document.getElementById('cGo').onclick = () => setFormat(+document.getElementById('cMin').value || 0, +document.getElementById('cInc').value || 0);
 document.getElementById('mute').onclick = () => { soundOn = !soundOn; document.getElementById('mute').textContent = soundOn ? 'Sound on' : 'Sound off'; };
+document.getElementById('themeBtn').onclick = () => document.getElementById('themes').classList.toggle('show');
+document.querySelectorAll('[data-board]').forEach(x => x.onclick = () => { themeB = x.dataset.board; applyTheme(themeB, themeP); });
+document.querySelectorAll('[data-pieces]').forEach(x => x.onclick = () => { themeP = x.dataset.pieces; applyTheme(themeB, themeP); });
+applyTheme(themeB, themeP);
 startEngine();
 render(); showClocks();
 </script>
