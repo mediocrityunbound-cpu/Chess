@@ -98,7 +98,8 @@
   <div class="row"><span>Pieces</span><button data-pieces="classic">Classic</button><button data-pieces="gold">Gold and dark</button><button data-pieces="red">Red and blue</button><button data-pieces="mono">Plain</button></div>
 </div>
 <div id="buttons"><button id="newgame">New game</button><button id="undo">Undo</button><button id="mute">Sound on</button><button id="themeBtn">Themes</button><button id="onlineBtn">Play online</button><button id="analyzeBtn" style="display:none">Analysis</button></div>
-<script>
+
+  <script>
 const GLYPH = {P:'♙',N:'♘',B:'♗',R:'♖',Q:'♕',K:'♔',p:'♟',n:'♞',b:'♝',r:'♜',q:'♛',k:'♚'};
 function startState(){
   const rows = ['rnbqkbnr','pppppppp','........','........','........','........','PPPPPPPP','RNBQKBNR'];
@@ -215,8 +216,9 @@ function toFEN(st){
 }
 const sqName = i => 'abcdefgh'[i&7] + (8-(i>>3));
 const moveUci = m => sqName(m.from)+sqName(m.to)+(m.promo ? m.promo.toLowerCase() : '');
-      </script>
-      <script>
+        </script>
+
+  <script>
 // ---------- Stockfish worker ----------
 let sf = null, sfReady = false, pending = null;
 function startEngine(){
@@ -580,4 +582,13 @@ document.getElementById('mute').onclick = () => { soundOn = !soundOn; document.g
 document.getElementById('analyzeBtn').onclick = runAnalysis;
 document.getElementById('onlineBtn').onclick = () => document.getElementById('online').classList.toggle('show');
 document.getElementById('createRoom').onclick = createRoom;
-document.getElementById('joinR
+document.getElementById('joinRoom').onclick = joinRoom;
+document.getElementById('leaveRoom').onclick = leaveRoom;
+document.getElementById('themeBtn').onclick = () => document.getElementById('themes').classList.toggle('show');
+document.querySelectorAll('[data-board]').forEach(x => x.onclick = () => { themeB = x.dataset.board; applyTheme(themeB, themeP); });
+document.querySelectorAll('[data-pieces]').forEach(x => x.onclick = () => { themeP = x.dataset.pieces; applyTheme(themeB, themeP); });
+applyTheme(themeB, themeP);
+startEngine();
+render(); showClocks();
+</script>
+</body>
