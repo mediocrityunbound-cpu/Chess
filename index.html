@@ -8,7 +8,18 @@
 <style>
   :root { --light:#f0d9b5; --dark:#b58863; --bg:#1e1e1e; --wfill:#ffffff; --wline:#000000; --bfill:#111111; --bline:#ffffff; }
   * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
-  body { margin:0; background:var(--bg); color:#eee; font-family:system-ui,sans-serif; display:flex; flex-direction:column; align-items:center; min-height:100vh; }
+  body { margin:0; background:var(--bg); color:#eee; font-family:system-ui,sans-serif; display:flex; flex-direction:column; align-items:center; justify-content:center; min-height:100vh; padding:6px 0; }
+  #moves { width:min(96vw,480px); height:34px; overflow-x:auto; overflow-y:hidden; white-space:nowrap; background:#2b2b2b; border-radius:8px; margin-bottom:6px; padding:6px 10px; font-size:14px; font-variant-numeric:tabular-nums; scrollbar-width:none; }
+  #moves::-webkit-scrollbar { display:none; }
+  #moves .n { opacity:.55; margin-right:3px; }
+  #moves .mv { margin-right:8px; padding:1px 4px; border-radius:4px; }
+  #moves .mv.last { background:#81b64c; color:#fff; }
+  #moves .empty { opacity:.5; }
+  #confirm { display:none; position:fixed; inset:0; background:#000b; z-index:30; align-items:center; justify-content:center; }
+  #confirm.show { display:flex; }
+  #confirmBox { background:#2b2b2b; border-radius:14px; padding:18px; width:min(86vw,340px); text-align:center; }
+  #confirmBox p { margin:0 0 14px; font-size:17px; }
+  #confirmBox button { margin:0 6px; }
   #topbar { width:100%; max-width:480px; display:flex; justify-content:space-between; align-items:center; padding:8px 12px; }
   #badge { height:22px; font-weight:700; font-size:14px; padding:0 10px; border-radius:11px; opacity:0; transition:opacity .15s; line-height:22px; }
   #badge.show { opacity:1; }
@@ -74,7 +85,9 @@
 </style>
 </head>
 <body>
+<div id="moves"><span class="empty">Moves will appear here</span></div>
 <div id="topbar"><div id="turn">White to move</div><div id="badge"></div></div>
+<div id="confirm"><div id="confirmBox"><p id="confirmText"></p><button id="confirmYes">Yes</button><button id="confirmNo">No</button></div></div>
 <div class="clock" id="clockTop"><span class="who">Black</span><span class="time" id="tBlack">--:--</span></div>
 <div id="board"></div>
 <div class="clock" id="clockBottom"><span class="who">White</span><span class="time" id="tWhite">--:--</span></div>
@@ -103,7 +116,7 @@
   <div class="row"><span>Board</span><button data-board="classic">Classic</button><button data-board="green">Green</button><button data-board="blue">Blue</button><button data-board="gray">Gray</button><button data-board="purple">Purple</button></div>
   <div class="row"><span>Pieces</span><button data-pieces="classic">Classic</button><button data-pieces="gold">Gold and dark</button><button data-pieces="red">Red and blue</button><button data-pieces="mono">Plain</button></div>
 </div>
-<div id="buttons"><button id="newgame">New game</button><button id="undo">Undo</button><button id="mute">Sound on</button><button id="themeBtn">Themes</button><button id="onlineBtn">Play online</button><button id="analyzeBtn" style="display:none">Analysis</button></div>
+<div id="buttons"><button id="newgame">New game</button><button id="undo">Undo</button><button id="mute">Sound on</button><button id="themeBtn">Themes</button><button id="drawBtn">Draw</button><button id="resignBtn">Resign</button><button id="onlineBtn">Play online</button><button id="analyzeBtn" style="display:none">Analysis</button></div>
 <script>
 const GLYPH = {P:'♙',N:'♘',B:'♗',R:'♖',Q:'♕',K:'♔',p:'♟',n:'♞',b:'♝',r:'♜',q:'♛',k:'♚'};
 function startState(){
@@ -221,8 +234,9 @@ function toFEN(st){
 }
 const sqName = i => 'abcdefgh'[i&7] + (8-(i>>3));
 const moveUci = m => sqName(m.from)+sqName(m.to)+(m.promo ? m.promo.toLowerCase() : '');
-      </script>
-      <script>
+</script>
+
+  <script>
 // ---------- Stockfish worker ----------
 let sf = null, sfReady = false, pending = null;
 function startEngine(){
@@ -258,8 +272,75 @@ function evaluate(fen, ms=120){
 }
 
 // ---------- Game state ----------
-let st = startState(), history = [], selected = -1, hints = [], busy = false;
+let st = startState(), gameHistory = [], selected = -1, hints = [], busy = false;
 const boardEl = document.getElementById('board'), badgeEl = document.getElementById('badge'), statusEl = document.getElementById('status'), turnEl = document.getElementById('turn');
+
+// ---------- Move list, draw, resign ----------
+let sanList = [];
+function toSAN(before, m){
+  const p = before.board[m.from], t = p.toUpperCase();
+  if (m.castle) return m.castle === 'K' ? 'O-O' : 'O-O-O';
+  const cap = before.board[m.to] || m.enpassant;
+  let s = '';
+  if (t === 'P'){
+    if (cap) s += 'abcdefgh'[m.from & 7] + 'x';
+    s += sqName(m.to);
+    if (m.promo) s += '=' + m.promo;
+  } else {
+    s += t;
+    const others = legalMoves(before).filter(x => x.to === m.to && x.from !== m.from && before.board[x.from] === p);
+    if (others.length){
+      const sameFile = others.some(x => (x.from & 7) === (m.from & 7)), sameRank = others.some(x => (x.from >> 3) === (m.from >> 3));
+      if (!sameFile) s += 'abcdefgh'[m.from & 7];
+      else if (!sameRank) s += (8 - (m.from >> 3));
+      else s += sqName(m.from);
+    }
+    if (cap) s += 'x';
+    s += sqName(m.to);
+  }
+  const after = applyMove(before, m);
+  if (inCheck(after, after.turn)) s += legalMoves(after).length ? '+' : '#';
+  return s;
+}
+function renderMoves(){
+  const el = document.getElementById('moves');
+  if (!sanList.length){ el.innerHTML = '<span class="empty">Moves will appear here</span>'; return; }
+  let h = '';
+  sanList.forEach((s, i) => {
+    if (i % 2 === 0) h += '<span class="n">' + (i / 2 + 1) + '.</span>';
+    h += '<span class="mv' + (i === sanList.length - 1 ? ' last' : '') + '">' + s + '</span>';
+  });
+  el.innerHTML = h;
+  el.scrollLeft = el.scrollWidth;
+}
+function endGame(msg){
+  clock.over = true; clearInterval(clock.timer);
+  statusEl.textContent = msg; playSound('end');
+  showAnalysisButton(); showClocks();
+}
+function askConfirm(text, yes){
+  document.getElementById('confirmText').textContent = text;
+  const box = document.getElementById('confirm'); box.classList.add('show');
+  document.getElementById('confirmYes').onclick = () => { box.classList.remove('show'); yes(); };
+  document.getElementById('confirmNo').onclick = () => box.classList.remove('show');
+}
+function myColor(){ return net.on ? net.color : st.turn; }
+// Back swipe: while a game is live, ask to resign instead of leaving the page.
+function gameLive(){ return moveLog.length > 0 && !clock.over; }
+function armBackGuard(){ try { window.history.pushState({guard:true}, '', location.href); } catch (e) {} }
+window.addEventListener('popstate', () => {
+  if (gameLive()){
+    armBackGuard();
+    askConfirm('Resign this game and leave?', () => {
+      const me = myColor(); if (net.on) send({t:'resign'}); doResign(me);
+      setTimeout(() => { try { window.history.back(); } catch (e) {} }, 50);
+    });
+  }
+});
+armBackGuard();
+function doResign(color){ endGame((color === 'w' ? 'White' : 'Black') + ' resigned. ' + (color === 'w' ? 'Black' : 'White') + ' wins.'); }
+let drawOffered = false;
+function doDraw(){ endGame('Draw agreed.'); }
 
 // ---------- Online play ----------
 let net = { peer:null, conn:null, color:null, on:false };
@@ -281,7 +362,10 @@ function wireConn(conn){
       const mv = legalMoves(st).find(x => x.from === d.from && x.to === d.to && (x.promo || '') === (d.promo || ''));
       if (mv) play(mv, true);
     }
-    else if (d.t === 'newgame'){ setFormat(d.m, d.i); moveLog = []; applyFlip(); render(); }
+    else if (d.t === 'newgame'){ setFormat(d.m, d.i); moveLog = []; sanList = []; renderMoves(); applyFlip(); render(); }
+    else if (d.t === 'resign'){ doResign(net.color === 'w' ? 'b' : 'w'); }
+    else if (d.t === 'drawoffer'){ askConfirm('Your opponent offers a draw. Accept?', () => { send({t:'drawaccept'}); doDraw(); }); }
+    else if (d.t === 'drawaccept'){ doDraw(); }
   });
   conn.on('close', () => { net.on = false; onlineMsg('Your friend left.'); });
 }
@@ -437,7 +521,7 @@ function showClocks(){
 function setFormat(mins, inc){
   clearInterval(clock.timer);
   clock = { on: mins > 0, w: mins*60000, b: mins*60000, inc: inc*1000, last: 0, timer: null, over: false };
-  st = startState(); history = []; moveLog = []; uciHistory = []; selected = -1; hints = []; statusEl.textContent = '';
+  st = startState(); gameHistory = []; moveLog = []; uciHistory = []; sanList = []; renderMoves(); selected = -1; hints = []; statusEl.textContent = '';
   document.getElementById('analyzeBtn').style.display = 'none';
   render(); showClocks();
 }
@@ -522,9 +606,6 @@ function classify(loss, wasBest, sac, hard, isBook){
   // Brilliant: gives up material, loses almost nothing, still fine. Need not be the engine's first choice.
   if (sac && loss <= 40) return 'brilliant';
   // Great: the engine's best move AND hard to find (nearly every other move was clearly worse).
-  if (wasBest && hard) return 'great';
-  if (wasBest) return 'best';
-  if (loss <= 15) return 'excellent';
   if (loss <= 50) return 'good';
   if (loss <= 100) return 'inaccuracy';
   if (loss <= 200) return 'mistake';
@@ -605,7 +686,8 @@ async function play(m, fromNet){
   const next = applyMove(before, m);
   clockMoved(mover);
   moveLog.push({before, move:m, mover});
-  history.push(before);
+  sanList.push(toSAN(before, m)); renderMoves();
+  gameHistory.push(before);
   st = next; selected = -1; hints = [];
   render(); showClocks();
   playSound(next.captured ? 'capture' : (m.castle ? 'castle' : 'move'));
@@ -641,14 +723,14 @@ function checkEnd(){
   else statusEl.textContent = inCheck(st, st.turn) ? 'Check!' : '';
 }
 document.getElementById('newgame').onclick = () => {
-  moveLog = []; uciHistory = []; document.getElementById('analyzeBtn').style.display = 'none';
+  moveLog = []; uciHistory = []; sanList = []; renderMoves(); document.getElementById('analyzeBtn').style.display = 'none';
   if (net.on && net.color !== 'w'){ onlineMsg('Only the host (White) can start a new game.'); return; }
   if (net.on){ const b = document.querySelector('#formats button.sel'); send({t:'newgame', m: b ? +b.dataset.m : 0, i: b ? +b.dataset.i : 0}); }
   const base = document.querySelector('#formats button.sel');
   if (base && base.dataset.m) setFormat(+base.dataset.m, +base.dataset.i);
-  else { st = startState(); history = []; selected = -1; hints = []; statusEl.textContent = ''; render(); }
+  else { st = startState(); gameHistory = []; selected = -1; hints = []; statusEl.textContent = ''; render(); }
 };
-document.getElementById('undo').onclick = () => { if (net.on) return; if (history.length && !clock.over){ moveLog.pop(); uciHistory.pop(); st = history.pop(); selected = -1; hints = []; statusEl.textContent = ''; render(); showClocks(); } };
+document.getElementById('undo').onclick = () => { if (net.on) return; if (gameHistory.length && !clock.over){ moveLog.pop(); uciHistory.pop(); sanList.pop(); renderMoves(); st = gameHistory.pop(); selected = -1; hints = []; statusEl.textContent = ''; render(); showClocks(); } };
 document.querySelectorAll('#formats button[data-m]').forEach(b => b.onclick = () => {
   document.querySelectorAll('#formats button').forEach(x => x.classList.remove('sel'));
   b.classList.add('sel'); setFormat(+b.dataset.m, +b.dataset.i);
@@ -657,6 +739,15 @@ document.getElementById('customBtn').onclick = () => document.getElementById('cu
 document.getElementById('cGo').onclick = () => setFormat(+document.getElementById('cMin').value || 0, +document.getElementById('cInc').value || 0);
 document.getElementById('mute').onclick = () => { soundOn = !soundOn; document.getElementById('mute').textContent = soundOn ? 'Sound on' : 'Sound off'; };
 document.getElementById('analyzeBtn').onclick = runAnalysis;
+document.getElementById('resignBtn').onclick = () => {
+  if (clock.over || !moveLog.length) return;
+  askConfirm('Resign this game?', () => { const me = myColor(); if (net.on) send({t:'resign'}); doResign(me); });
+};
+document.getElementById('drawBtn').onclick = () => {
+  if (clock.over || !moveLog.length) return;
+  if (net.on){ askConfirm('Offer a draw?', () => { send({t:'drawoffer'}); statusEl.textContent = 'Draw offered. Waiting...'; }); }
+  else askConfirm('Both players agree to a draw?', () => doDraw());
+};
 document.getElementById('onlineBtn').onclick = () => document.getElementById('online').classList.toggle('show');
 document.getElementById('createRoom').onclick = createRoom;
 document.getElementById('joinRoom').onclick = joinRoom;
