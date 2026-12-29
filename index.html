@@ -68,8 +68,9 @@
   #buttons { display:flex; gap:8px; margin-bottom:12px; }
   button { background:#333; color:#eee; border:0; padding:10px 14px; border-radius:8px; font-size:14px; }
   .clock { position:relative; width:min(96vw,480px); display:flex; justify-content:space-between; align-items:center; padding:6px 10px; font-variant-numeric:tabular-nums; }
-  .hintPill { position:absolute; top:50%; left:50%; transform:translate(-50%,-50%); font-size:13px; font-weight:800; letter-spacing:.5px; padding:2px 10px; border-radius:10px; opacity:0; pointer-events:none; transition:opacity .1s; z-index:4; }
-  .hintPill.show { opacity:1; }
+  .hintPill { position:absolute; top:50%; left:50%; transform:translate(-50%,-50%); font-size:13px; font-weight:800; letter-spacing:.5px; padding:2px 10px; border-radius:10px; opacity:0; pointer-events:none; z-index:4; }
+  .hintPill.show { animation:hintFlash 1.5s linear; }
+  @keyframes hintFlash { 0% { opacity:0; } 20% { opacity:1; } 80% { opacity:1; } 100% { opacity:0; } }
   .hintPill.tactic { background:#f7c631; color:#111; }
   .hintPill.mate { background:#ca3431; color:#fff; }
   #hintTop { transform:translate(-50%,-50%) rotate(180deg); }
@@ -707,7 +708,9 @@ function showHint(text, kind, side, ms){
   const el = document.getElementById(id);
   if (!el) return;
   el.textContent = text;
-  el.className = 'hintPill ' + kind + ' show';
+  el.className = 'hintPill ' + kind;
+  void el.offsetWidth;
+  el.classList.add('show');
   hintTimer = setTimeout(() => { el.classList.remove('show'); hintTimer = null; }, ms);
 }
 let uciHistory = [];
@@ -754,10 +757,10 @@ async function judge(beforeFen, m, before, after, mover, uciNow){
     const afterMoves = legalMoves(after);
     if (afterMoves.length > 0 && after.half < 100){
       if (typeof afterRes.mate === 'number' && afterRes.mate >= 1){
-        showHint('M' + afterRes.mate, 'mate', after.turn, 750);
+        showHint('M' + afterRes.mate, 'mate', after.turn, 1500);
       } else if (afterMoves.length > 1 && typeof afterRes.second === 'number' && afterRes.score >= 150 && (afterRes.score - afterRes.second) >= 150){
         const isOppRecap = !!(before.board[m.to] && afterRes.best && afterRes.best.slice(2, 4) === sqName(m.to));
-        if (!isOppRecap) showHint('TACTIC', 'tactic', after.turn, 500);
+        if (!isOppRecap) showHint('TACTIC', 'tactic', after.turn, 1500);
       }
     }
   }
