@@ -67,7 +67,13 @@
   #status { margin:10px; min-height:22px; font-size:15px; }
   #buttons { display:flex; gap:8px; margin-bottom:12px; }
   button { background:#333; color:#eee; border:0; padding:10px 14px; border-radius:8px; font-size:14px; }
-  .clock { width:min(96vw,480px); display:flex; justify-content:space-between; align-items:center; padding:6px 10px; font-variant-numeric:tabular-nums; }
+  .clock { position:relative; width:min(96vw,480px); display:flex; justify-content:space-between; align-items:center; padding:6px 10px; font-variant-numeric:tabular-nums; }
+  .hintPill { position:absolute; top:50%; left:50%; transform:translate(-50%,-50%); font-size:13px; font-weight:800; letter-spacing:.5px; padding:2px 10px; border-radius:10px; opacity:0; pointer-events:none; z-index:4; }
+  .hintPill.show { animation:hintFlash 1.5s linear; }
+  @keyframes hintFlash { 0% { opacity:0; } 20% { opacity:1; } 80% { opacity:1; } 100% { opacity:0; } }
+  .hintPill.tactic { background:#f7c631; color:#111; }
+  .hintPill.mate { background:#ca3431; color:#fff; }
+  #hintTop { transform:translate(-50%,-50%) rotate(180deg); }
   .clock .who { font-size:13px; opacity:.7; }
   .clock { padding:2px 10px; }
   .clock .time { font-size:18px; font-weight:700; padding:2px 10px; border-radius:6px; background:#333; }
@@ -88,9 +94,9 @@
 <div id="moves"><span class="empty">Moves will appear here</span></div>
 <div id="topbar"><div id="turn">White to move</div><div id="badge"></div></div>
 <div id="confirm"><div id="confirmBox"><p id="confirmText"></p><button id="confirmYes">Yes</button><button id="confirmNo">No</button></div></div>
-<div class="clock" id="clockTop"><span class="who">Black</span><span class="time" id="tBlack">--:--</span></div>
+<div class="clock" id="clockTop"><span class="who">Black</span><span class="hintPill" id="hintTop"></span><span class="time" id="tBlack">--:--</span></div>
 <div id="board"></div>
-<div class="clock" id="clockBottom"><span class="who">White</span><span class="time" id="tWhite">--:--</span></div>
+<div class="clock" id="clockBottom"><span class="who">White</span><span class="hintPill" id="hintBottom"></span><span class="time" id="tWhite">--:--</span></div>
 <div id="status"></div>
 <div id="formats">
   <button data-m="1" data-i="0">Bullet 1+0</button>
@@ -116,7 +122,7 @@
   <div class="row"><span>Board</span><button data-board="classic">Classic</button><button data-board="green">Green</button><button data-board="blue">Blue</button><button data-board="gray">Gray</button><button data-board="purple">Purple</button></div>
   <div class="row"><span>Pieces</span><button data-pieces="classic">Classic</button><button data-pieces="gold">Gold and dark</button><button data-pieces="red">Red and blue</button><button data-pieces="mono">Plain</button></div>
 </div>
-<div id="buttons"><button id="newgame">New game</button><button id="undo">Undo</button><button id="mute">Sound on</button><button id="themeBtn">Themes</button><button id="drawBtn">Draw</button><button id="resignBtn">Resign</button><button id="onlineBtn">Play online</button><button id="analyzeBtn" style="display:none">Analysis</button></div>
+<div id="buttons"><button id="newgame">New game</button><button id="undo">Undo</button><button id="mute">Sound on</button><button id="hintsBtn">Hints on</button><button id="themeBtn">Themes</button><button id="drawBtn">Draw</button><button id="resignBtn">Resign</button><button id="onlineBtn">Play online</button><button id="analyzeBtn" style="display:none">Analysis</button></div>
 <script>
 const GLYPH = {P:'♙',N:'♘',B:'♗',R:'♖',Q:'♕',K:'♔',p:'♟',n:'♞',b:'♝',r:'♜',q:'♛',k:'♚'};
 function startState(){
@@ -254,17 +260,17 @@ function onEngine(line){
     if (m){
       const sc = m[3]==='mate' ? (m[4]>0 ? 10000-Math.abs(m[4]) : -10000+Math.abs(m[4])) : +m[4];
       const pv = m[2] ? +m[2] : 1;
-      if (pv === 1){ pending.depth = +m[1]; pending.score = sc; pending.best = m[5] || pending.best; }
+      if (pv === 1){ pending.depth = +m[1]; pending.score = sc; pending.best = m[5] || pending.best; pending.mate = m[3]==='mate' ? +m[4] : null; }
       else if (pv === 2){ pending.second = sc; }
     }
-    if (/^bestmove/.test(line)){ const p = pending; pending = null; p.resolve({score:p.score, best:p.best, second:p.second}); }
+    if (/^bestmove/.test(line)){ const p = pending; pending = null; p.resolve({score:p.score, best:p.best, second:p.second, mate:p.mate}); }
   }
 }
 function evaluate(fen, ms=120){
   return new Promise(resolve => {
     if (!sfReady){ resolve(null); return; }
     if (pending){ sf.postMessage('stop'); }
-    pending = { score:0, best:null, depth:0, second:undefined, resolve };
+    pending = { score:0, best:null, depth:0, second:undefined, mate:null, resolve };
     sf.postMessage('setoption name MultiPV value 2');
     sf.postMessage('position fen ' + fen);
     sf.postMessage('go movetime ' + ms);
@@ -314,7 +320,7 @@ function renderMoves(){
   el.scrollLeft = el.scrollWidth;
 }
 function endGame(msg){
-  clock.over = true; clearInterval(clock.timer);
+  clock.over = true; clearInterval(clock.timer); clearHint();
   statusEl.textContent = msg; playSound('end');
   showAnalysisButton(); showClocks();
 }
@@ -353,21 +359,22 @@ function wireConn(conn){
   conn.on('open', () => {
     net.on = true;
     onlineMsg('Connected. You play ' + (net.color === 'w' ? 'White' : 'Black') + '.');
-    if (net.color === 'w'){ const base = document.querySelector('#formats button.sel'); const m = base ? +base.dataset.m : 0, i = base ? +base.dataset.i : 0; setFormat(m, i); send({t:'start', m, i}); }
-    moveLog = []; applyFlip(); render();
+    if (net.color === 'w'){ const base = document.querySelector('#formats button.sel'); const m = base ? +base.dataset.m : 0, i = base ? +base.dataset.i : 0; setFormat(m, i); send({t:'start', m, i, hints: hintsPref}); }
+    moveLog = []; applyFlip(); updateHintsBtn(); render();
   });
   conn.on('data', d => {
-    if (d.t === 'start'){ setFormat(d.m, d.i); moveLog = []; applyFlip(); render(); }
+    if (d.t === 'start'){ onlineHints = typeof d.hints === 'boolean' ? d.hints : true; updateHintsBtn(); setFormat(d.m, d.i); moveLog = []; applyFlip(); render(); }
     else if (d.t === 'move'){
       const mv = legalMoves(st).find(x => x.from === d.from && x.to === d.to && (x.promo || '') === (d.promo || ''));
       if (mv) play(mv, true);
     }
-    else if (d.t === 'newgame'){ setFormat(d.m, d.i); moveLog = []; sanList = []; renderMoves(); applyFlip(); render(); }
+    else if (d.t === 'newgame'){ onlineHints = typeof d.hints === 'boolean' ? d.hints : true; updateHintsBtn(); clearHint(); setFormat(d.m, d.i); moveLog = []; sanList = []; renderMoves(); applyFlip(); render(); }
+    else if (d.t === 'hints'){ onlineHints = !!d.on; updateHintsBtn(); if (!onlineHints) clearHint(); }
     else if (d.t === 'resign'){ doResign(net.color === 'w' ? 'b' : 'w'); }
     else if (d.t === 'drawoffer'){ askConfirm('Your opponent offers a draw. Accept?', () => { send({t:'drawaccept'}); doDraw(); }); }
     else if (d.t === 'drawaccept'){ doDraw(); }
   });
-  conn.on('close', () => { net.on = false; onlineMsg('Your friend left.'); });
+  conn.on('close', () => { net.on = false; onlineHints = null; updateHintsBtn(); onlineMsg('Your friend left.'); });
 }
 function createRoom(){
   if (typeof Peer === 'undefined'){ onlineMsg('Online play could not load. Check your internet.'); return; }
@@ -390,6 +397,7 @@ function joinRoom(){
 function leaveRoom(){
   try { if (net.conn) net.conn.close(); if (net.peer) net.peer.destroy(); } catch (e) {}
   net = { peer:null, conn:null, color:null, on:false };
+  onlineHints = null; updateHintsBtn(); clearHint();
   document.getElementById('roomCode').textContent = '';
   boardEl.style.transform = ''; render(); applyFlip(); onlineMsg('Left the room.');
 }
@@ -437,7 +445,7 @@ async function runAnalysis(){
       s.labels[lab] = (s.labels[lab] || 0) + 1;
     }
     bar.style.width = Math.round(((i + 1) / moveLog.length) * 100) + '%';
-    note.textContent = 'Move ' + (i + 1) + ' of ' + moveLog.length;
+    note.textContent = 'Move ' + (Math.floor(i / 2) + 1) + ' of ' + Math.ceil(moveLog.length / 2);
   }
   const avg = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0;
   const order = ['brilliant','great','best','book','excellent','good','inaccuracy','mistake','miss','blunder'];
@@ -517,13 +525,13 @@ function showClocks(){
   document.getElementById('clockBottom').className = 'clock' + (st.turn===mineColor && clock.on && !clock.over ? ' active' : '') + (clock.on && mine < 10000 ? ' low' : '');
   document.getElementById('clockTop').className = 'clock' + (st.turn===theirColor && clock.on && !clock.over ? ' active' : '') + (clock.on && theirs < 10000 ? ' low' : '');
   if (clock.on && !clock.over && (w <= 0 || b <= 0)){
-    clock.over = true; clearInterval(clock.timer);
+    clock.over = true; clearInterval(clock.timer); clearHint();
     playSound('flag');
     statusEl.textContent = (w <= 0 ? 'White' : 'Black') + ' ran out of time. ' + (w <= 0 ? 'Black' : 'White') + ' wins.';
   }
 }
 function setFormat(mins, inc){
-  clearInterval(clock.timer);
+  clearInterval(clock.timer); clearHint();
   clock = { on: mins > 0, w: mins*60000, b: mins*60000, inc: inc*1000, last: 0, timer: null, over: false };
   st = startState(); gameHistory = []; moveLog = []; uciHistory = []; sanList = []; renderMoves(); selected = -1; hints = []; statusEl.textContent = '';
   document.getElementById('analyzeBtn').style.display = 'none';
@@ -683,9 +691,32 @@ function askPromo(mv){
   });
   wrap.classList.add('show');
 }
+let hintsPref = true, onlineHints = null, hintTimer = null;
+try { hintsPref = localStorage.getItem('chessHints') !== '0'; } catch (e) {}
+function hintsEnabled(){ return (net.on && net.color === 'b' && onlineHints !== null) ? onlineHints : hintsPref; }
+function updateHintsBtn(){ const b = document.getElementById('hintsBtn'); if (b) b.textContent = hintsEnabled() ? 'Hints on' : 'Hints off'; }
+function clearHint(){
+  clearTimeout(hintTimer); hintTimer = null;
+  document.getElementById('hintTop').classList.remove('show');
+  document.getElementById('hintBottom').classList.remove('show');
+}
+function showHint(text, kind, side, ms){
+  if (!hintsEnabled() || clock.over) return;
+  if (net.on && side !== net.color) return;
+  clearHint();
+  const id = (!net.on && side === 'b') ? 'hintTop' : 'hintBottom';
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.textContent = text;
+  el.className = 'hintPill ' + kind;
+  void el.offsetWidth;
+  el.classList.add('show');
+  hintTimer = setTimeout(() => { el.classList.remove('show'); hintTimer = null; }, ms);
+}
 let uciHistory = [];
 async function play(m, fromNet){
   busy = true;
+  clearHint();
   const uciNow = uciHistory.slice();
   uciHistory.push(moveUci(m));
   if (net.on && !fromNet) send({t:'move', from:m.from, to:m.to, promo:m.promo || ''});
@@ -706,6 +737,7 @@ async function play(m, fromNet){
 }
 async function judge(beforeFen, m, before, after, mover, uciNow){
   const prev = moveLog.length >= 2 ? moveLog[moveLog.length - 2] : null;
+  const logLen = moveLog.length;
   const bestRes = await evaluate(beforeFen);
   if (!bestRes) return;
   const afterRes = await evaluate(toFEN(after));
@@ -721,6 +753,17 @@ async function judge(beforeFen, m, before, after, mover, uciNow){
   const hard = wasBest && !isRecapture && legalMoves(before).length > 1 && typeof bestRes.second === 'number' && (bestScore - bestRes.second) >= 150;
   const bookNow = isBookMove(uciNow.concat([moveUci(m)]));
   flash(classify(loss, wasBest, sac, hard, bookNow), m.to);
+  if (hintsEnabled() && !clock.over && st === after && moveLog.length === logLen){
+    const afterMoves = legalMoves(after);
+    if (afterMoves.length > 0 && after.half < 100){
+      if (typeof afterRes.mate === 'number' && afterRes.mate >= 1){
+        showHint('M' + afterRes.mate, 'mate', after.turn, 1500);
+      } else if (afterMoves.length > 1 && typeof afterRes.second === 'number' && afterRes.score >= 150 && (afterRes.score - afterRes.second) >= 150){
+        const isOppRecap = !!(before.board[m.to] && afterRes.best && afterRes.best.slice(2, 4) === sqName(m.to));
+        if (!isOppRecap) showHint('TACTIC', 'tactic', after.turn, 1500);
+      }
+    }
+  }
 }
 function checkEnd(){
   const moves = legalMoves(st);
@@ -732,14 +775,15 @@ function checkEnd(){
   else statusEl.textContent = inCheck(st, st.turn) ? 'Check!' : '';
 }
 document.getElementById('newgame').onclick = () => {
+  clearHint();
   moveLog = []; uciHistory = []; sanList = []; renderMoves(); document.getElementById('analyzeBtn').style.display = 'none';
   if (net.on && net.color !== 'w'){ onlineMsg('Only the host (White) can start a new game.'); return; }
-  if (net.on){ const b = document.querySelector('#formats button.sel'); send({t:'newgame', m: b ? +b.dataset.m : 0, i: b ? +b.dataset.i : 0}); }
+  if (net.on){ const b = document.querySelector('#formats button.sel'); send({t:'newgame', m: b ? +b.dataset.m : 0, i: b ? +b.dataset.i : 0, hints: hintsPref}); }
   const base = document.querySelector('#formats button.sel');
   if (base && base.dataset.m) setFormat(+base.dataset.m, +base.dataset.i);
   else { st = startState(); gameHistory = []; selected = -1; hints = []; statusEl.textContent = ''; render(); }
 };
-document.getElementById('undo').onclick = () => { if (net.on) return; if (gameHistory.length && !clock.over){ moveLog.pop(); uciHistory.pop(); sanList.pop(); renderMoves(); st = gameHistory.pop(); selected = -1; hints = []; statusEl.textContent = ''; render(); showClocks(); } };
+document.getElementById('undo').onclick = () => { if (net.on) return; if (gameHistory.length && !clock.over){ clearHint(); moveLog.pop(); uciHistory.pop(); sanList.pop(); renderMoves(); st = gameHistory.pop(); selected = -1; hints = []; statusEl.textContent = ''; render(); showClocks(); } };
 document.querySelectorAll('#formats button[data-m]').forEach(b => b.onclick = () => {
   document.querySelectorAll('#formats button').forEach(x => x.classList.remove('sel'));
   b.classList.add('sel'); setFormat(+b.dataset.m, +b.dataset.i);
@@ -747,6 +791,14 @@ document.querySelectorAll('#formats button[data-m]').forEach(b => b.onclick = ()
 document.getElementById('customBtn').onclick = () => document.getElementById('custom').classList.toggle('show');
 document.getElementById('cGo').onclick = () => setFormat(+document.getElementById('cMin').value || 0, +document.getElementById('cInc').value || 0);
 document.getElementById('mute').onclick = () => { soundOn = !soundOn; document.getElementById('mute').textContent = soundOn ? 'Sound on' : 'Sound off'; };
+document.getElementById('hintsBtn').onclick = () => {
+  if (net.on && net.color === 'b'){ onlineMsg('Only the host (White) can change hints online.'); return; }
+  hintsPref = !hintsPref;
+  try { localStorage.setItem('chessHints', hintsPref ? '1' : '0'); } catch (e) {}
+  updateHintsBtn();
+  if (!hintsPref) clearHint();
+  if (net.on && net.color === 'w') send({t:'hints', on: hintsPref});
+};
 document.getElementById('analyzeBtn').onclick = runAnalysis;
 document.getElementById('resignBtn').onclick = () => {
   if (clock.over || !moveLog.length) return;
@@ -765,6 +817,7 @@ document.getElementById('themeBtn').onclick = () => document.getElementById('the
 document.querySelectorAll('[data-board]').forEach(x => x.onclick = () => { themeB = x.dataset.board; applyTheme(themeB, themeP); });
 document.querySelectorAll('[data-pieces]').forEach(x => x.onclick = () => { themeP = x.dataset.pieces; applyTheme(themeB, themeP); });
 applyTheme(themeB, themeP);
+updateHintsBtn();
 startEngine();
 render(); showClocks();
 </script>
