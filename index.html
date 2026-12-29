@@ -414,8 +414,10 @@ async function runAnalysis(){
   box.innerHTML = '<h2>Analysing game</h2><div id="progress"><div></div></div><div id="pnote">Starting...</div>';
   const bar = box.querySelector('#progress div'), note = box.querySelector('#pnote');
   const stats = { w:{acc:[],labels:{}}, b:{acc:[],labels:{}} };
+  const uciSoFar = [];
   for (let i = 0; i < moveLog.length; i++){
     const e = moveLog[i], fen = toFEN(e.before);
+    uciSoFar.push(moveUci(e.move));
     const best = await evaluate(fen, 400);
     const after = applyMove(e.before, e.move);
     const aft = await evaluate(toFEN(after), 400);
@@ -429,7 +431,7 @@ async function runAnalysis(){
       const prev = i > 0 ? moveLog[i - 1] : null;
       const isRecapture = !!(prev && prev.before.board[prev.move.to] && e.move.to === prev.move.to);
       const hard = wasBest && !isRecapture && legalMoves(e.before).length > 1 && typeof best.second === 'number' && (best.score - best.second) >= 150;
-      const lab = classify(loss, wasBest, sac, hard, false);
+      const lab = classify(loss, wasBest, sac, hard, isBookMove(uciSoFar));
       const s = stats[e.mover];
       s.acc.push(moveAccuracy(winPct(bestCp), winPct(playedCp)));
       s.labels[lab] = (s.labels[lab] || 0) + 1;
@@ -438,7 +440,7 @@ async function runAnalysis(){
     note.textContent = 'Move ' + (i + 1) + ' of ' + moveLog.length;
   }
   const avg = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0;
-  const order = ['brilliant','great','best','excellent','good','inaccuracy','mistake','miss','blunder'];
+  const order = ['brilliant','great','best','book','excellent','good','inaccuracy','mistake','miss','blunder'];
   const side = c => {
     const s = stats[c];
     const pen = (s.labels.blunder || 0) * 10 + (s.labels.miss || 0) * 6 + (s.labels.mistake || 0) * 3 + (s.labels.inaccuracy || 0) * 1;
