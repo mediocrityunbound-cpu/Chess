@@ -445,7 +445,7 @@ async function runAnalysis(){
       s.labels[lab] = (s.labels[lab] || 0) + 1;
     }
     bar.style.width = Math.round(((i + 1) / moveLog.length) * 100) + '%';
-    note.textContent = 'Move ' + (i + 1) + ' of ' + moveLog.length;
+    note.textContent = 'Move ' + (Math.floor(i / 2) + 1) + ' of ' + Math.ceil(moveLog.length / 2);
   }
   const avg = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0;
   const order = ['brilliant','great','best','book','excellent','good','inaccuracy','mistake','miss','blunder'];
