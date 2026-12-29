@@ -426,7 +426,9 @@ async function runAnalysis(){
       const opp = e.mover === 'w' ? 'b' : 'w';
       const gave = matSum(e.before, e.mover) - matSum(after, e.mover), gotBack = matSum(e.before, opp) - matSum(after, opp);
       const sac = (gave - gotBack) >= 2 && playedCp > -50;
-      const hard = wasBest && (sac || (best.score - (typeof best.second === 'number' ? best.second : best.score - 100)) >= 150);
+      const prev = i > 0 ? moveLog[i - 1] : null;
+      const isRecapture = !!(prev && prev.before.board[prev.move.to] && e.move.to === prev.move.to);
+      const hard = wasBest && !isRecapture && legalMoves(e.before).length > 1 && typeof best.second === 'number' && (best.score - best.second) >= 150;
       const lab = classify(loss, wasBest, sac, hard, false);
       const s = stats[e.mover];
       s.acc.push(moveAccuracy(winPct(bestCp), winPct(playedCp)));
@@ -606,6 +608,9 @@ function classify(loss, wasBest, sac, hard, isBook){
   // Brilliant: gives up material, loses almost nothing, still fine. Need not be the engine's first choice.
   if (sac && loss <= 40) return 'brilliant';
   // Great: the engine's best move AND hard to find (nearly every other move was clearly worse).
+  if (wasBest && hard) return 'great';
+  if (wasBest) return 'best';
+  if (loss <= 20) return 'excellent';
   if (loss <= 50) return 'good';
   if (loss <= 100) return 'inaccuracy';
   if (loss <= 200) return 'mistake';
@@ -698,6 +703,7 @@ async function play(m, fromNet){
   judge(beforeFen, m, before, next, mover, uciNow);
 }
 async function judge(beforeFen, m, before, after, mover, uciNow){
+  const prev = moveLog.length >= 2 ? moveLog[moveLog.length - 2] : null;
   const bestRes = await evaluate(beforeFen);
   if (!bestRes) return;
   const afterRes = await evaluate(toFEN(after));
@@ -708,8 +714,9 @@ async function judge(beforeFen, m, before, after, mover, uciNow){
   const gave = matSum(before, mover) - matSum(after, mover);
   const gotBack = matSum(before, mover === 'w' ? 'b' : 'w') - matSum(after, mover === 'w' ? 'b' : 'w');
   const sac = (gave - gotBack) >= 2 && playedScore > -50;
-  // Hard to find: best move wins big over the second-best idea, or the position is tense (sacrifice, check, capture).
-  const hard = wasBest && (sac || before.board.filter(Boolean).length <= 14 && bestScore > 150 || (bestScore - (typeof bestRes.second === 'number' ? bestRes.second : bestScore - 100)) >= 150);
+  const isRecapture = !!(prev && prev.before.board[prev.move.to] && m.to === prev.move.to);
+  // Hard to find: best move wins big over the second-best idea, and is not a forced move or obvious recapture.
+  const hard = wasBest && !isRecapture && legalMoves(before).length > 1 && typeof bestRes.second === 'number' && (bestScore - bestRes.second) >= 150;
   const bookNow = isBookMove(uciNow.concat([moveUci(m)]));
   flash(classify(loss, wasBest, sac, hard, bookNow), m.to);
 }
