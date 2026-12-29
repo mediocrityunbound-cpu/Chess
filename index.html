@@ -57,6 +57,9 @@
   #progress { height:8px; background:#444; border-radius:4px; overflow:hidden; margin:10px 0; }
   #progress div { height:100%; width:0; background:#81b64c; }
   #aNote { font-size:12px; opacity:.7; margin-top:8px; }
+  #aList { margin:10px 0 6px; max-height:180px; overflow-y:auto; background:#1e1e1e; border-radius:10px; padding:8px 10px; font-size:13px; }
+  .aItem { padding:4px 0 4px 8px; margin:3px 0; border-left:3px solid #666; line-height:1.3; }
+  .aEmpty { opacity:.7; text-align:center; padding:4px 0; }
   #themes { display:none; flex-direction:column; gap:8px; background:#2b2b2b; padding:12px; border-radius:10px; margin-bottom:10px; width:min(96vw,480px); }
   #themes.show { display:flex; }
   #themes .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
@@ -74,6 +77,9 @@
   .hintPill.tactic { background:#f7c631; color:#111; }
   .hintPill.mate { background:#ca3431; color:#fff; }
   #hintTop { transform:translate(-50%,-50%) rotate(180deg); }
+  .bestRow { width:min(96vw,480px); height:20px; line-height:20px; text-align:center; font-size:13px; font-weight:700; color:#ffd54a; opacity:0; pointer-events:none; overflow:hidden; white-space:nowrap; }
+  .bestRow.show { opacity:1; }
+  #bestTop { transform:rotate(180deg); }
   .clock .who { font-size:13px; opacity:.7; }
   .clock { padding:2px 10px; }
   .clock .time { font-size:18px; font-weight:700; padding:2px 10px; border-radius:6px; background:#333; }
@@ -94,9 +100,11 @@
 <div id="moves"><span class="empty">Moves will appear here</span></div>
 <div id="topbar"><div id="turn">White to move</div><div id="badge"></div></div>
 <div id="confirm"><div id="confirmBox"><p id="confirmText"></p><button id="confirmYes">Yes</button><button id="confirmNo">No</button></div></div>
+<div class="bestRow" id="bestTop"></div>
 <div class="clock" id="clockTop"><span class="who">Black</span><span class="hintPill" id="hintTop"></span><span class="time" id="tBlack">--:--</span></div>
 <div id="board"></div>
 <div class="clock" id="clockBottom"><span class="who">White</span><span class="hintPill" id="hintBottom"></span><span class="time" id="tWhite">--:--</span></div>
+<div class="bestRow" id="bestBottom"></div>
 <div id="status"></div>
 <div id="formats">
   <button data-m="1" data-i="0">Bullet 1+0</button>
@@ -122,7 +130,7 @@
   <div class="row"><span>Board</span><button data-board="classic">Classic</button><button data-board="green">Green</button><button data-board="blue">Blue</button><button data-board="gray">Gray</button><button data-board="purple">Purple</button></div>
   <div class="row"><span>Pieces</span><button data-pieces="classic">Classic</button><button data-pieces="gold">Gold and dark</button><button data-pieces="red">Red and blue</button><button data-pieces="mono">Plain</button></div>
 </div>
-<div id="buttons"><button id="newgame">New game</button><button id="undo">Undo</button><button id="mute">Sound on</button><button id="hintsBtn">Hints on</button><button id="themeBtn">Themes</button><button id="drawBtn">Draw</button><button id="resignBtn">Resign</button><button id="onlineBtn">Play online</button><button id="analyzeBtn" style="display:none">Analysis</button></div>
+<div id="buttons"><button id="newgame">New game</button><button id="undo">Undo</button><button id="mute">Sound on</button><button id="hintsBtn">Hints on</button><button id="bestBtn">Best move off</button><button id="themeBtn">Themes</button><button id="drawBtn">Draw</button><button id="resignBtn">Resign</button><button id="onlineBtn">Play online</button><button id="analyzeBtn" style="display:none">Analysis</button></div>
 <script>
 const GLYPH = {P:'♙',N:'♘',B:'♗',R:'♖',Q:'♕',K:'♔',p:'♟',n:'♞',b:'♝',r:'♜',q:'♛',k:'♚'};
 function startState(){
@@ -308,6 +316,11 @@ function toSAN(before, m){
   if (inCheck(after, after.turn)) s += legalMoves(after).length ? '+' : '#';
   return s;
 }
+function uciToSAN(before, uci){
+  if (!uci) return '';
+  const mv = legalMoves(before).find(x => moveUci(x) === uci);
+  return mv ? toSAN(before, mv) : uci;
+}
 function renderMoves(){
   const el = document.getElementById('moves');
   if (!sanList.length){ el.innerHTML = '<span class="empty">Moves will appear here</span>'; return; }
@@ -359,22 +372,23 @@ function wireConn(conn){
   conn.on('open', () => {
     net.on = true;
     onlineMsg('Connected. You play ' + (net.color === 'w' ? 'White' : 'Black') + '.');
-    if (net.color === 'w'){ const base = document.querySelector('#formats button.sel'); const m = base ? +base.dataset.m : 0, i = base ? +base.dataset.i : 0; setFormat(m, i); send({t:'start', m, i, hints: hintsPref}); }
-    moveLog = []; applyFlip(); updateHintsBtn(); render();
+    if (net.color === 'w'){ const base = document.querySelector('#formats button.sel'); const m = base ? +base.dataset.m : 0, i = base ? +base.dataset.i : 0; setFormat(m, i); send({t:'start', m, i, hints: hintsPref, best: bestPref}); }
+    moveLog = []; applyFlip(); updateHintsBtn(); updateBestBtn(); render();
   });
   conn.on('data', d => {
-    if (d.t === 'start'){ onlineHints = typeof d.hints === 'boolean' ? d.hints : true; updateHintsBtn(); setFormat(d.m, d.i); moveLog = []; applyFlip(); render(); }
+    if (d.t === 'start'){ onlineHints = typeof d.hints === 'boolean' ? d.hints : true; onlineBest = typeof d.best === 'boolean' ? d.best : false; updateHintsBtn(); updateBestBtn(); setFormat(d.m, d.i); moveLog = []; applyFlip(); render(); }
     else if (d.t === 'move'){
       const mv = legalMoves(st).find(x => x.from === d.from && x.to === d.to && (x.promo || '') === (d.promo || ''));
       if (mv) play(mv, true);
     }
-    else if (d.t === 'newgame'){ onlineHints = typeof d.hints === 'boolean' ? d.hints : true; updateHintsBtn(); clearHint(); setFormat(d.m, d.i); moveLog = []; sanList = []; renderMoves(); applyFlip(); render(); }
+    else if (d.t === 'newgame'){ onlineHints = typeof d.hints === 'boolean' ? d.hints : true; onlineBest = typeof d.best === 'boolean' ? d.best : false; updateHintsBtn(); updateBestBtn(); clearHint(); clearBest(); setFormat(d.m, d.i); moveLog = []; sanList = []; renderMoves(); applyFlip(); render(); }
     else if (d.t === 'hints'){ onlineHints = !!d.on; updateHintsBtn(); if (!onlineHints) clearHint(); }
+    else if (d.t === 'best'){ onlineBest = !!d.on; updateBestBtn(); if (!onlineBest) clearBest(); }
     else if (d.t === 'resign'){ doResign(net.color === 'w' ? 'b' : 'w'); }
     else if (d.t === 'drawoffer'){ askConfirm('Your opponent offers a draw. Accept?', () => { send({t:'drawaccept'}); doDraw(); }); }
     else if (d.t === 'drawaccept'){ doDraw(); }
   });
-  conn.on('close', () => { net.on = false; onlineHints = null; updateHintsBtn(); onlineMsg('Your friend left.'); });
+  conn.on('close', () => { net.on = false; onlineHints = null; onlineBest = null; updateHintsBtn(); updateBestBtn(); clearBest(); onlineMsg('Your friend left.'); });
 }
 function createRoom(){
   if (typeof Peer === 'undefined'){ onlineMsg('Online play could not load. Check your internet.'); return; }
@@ -397,7 +411,7 @@ function joinRoom(){
 function leaveRoom(){
   try { if (net.conn) net.conn.close(); if (net.peer) net.peer.destroy(); } catch (e) {}
   net = { peer:null, conn:null, color:null, on:false };
-  onlineHints = null; updateHintsBtn(); clearHint();
+  onlineHints = null; onlineBest = null; updateHintsBtn(); updateBestBtn(); clearHint(); clearBest();
   document.getElementById('roomCode').textContent = '';
   boardEl.style.transform = ''; render(); applyFlip(); onlineMsg('Left the room.');
 }
@@ -422,7 +436,8 @@ async function runAnalysis(){
   box.innerHTML = '<h2>Analysing game</h2><div id="progress"><div></div></div><div id="pnote">Starting...</div>';
   const bar = box.querySelector('#progress div'), note = box.querySelector('#pnote');
   const stats = { w:{acc:[],labels:{}}, b:{acc:[],labels:{}} };
-  const uciSoFar = [];
+  const uciSoFar = [], mistakes = [];
+  const badLabs = ['inaccuracy','mistake','miss','blunder'];
   for (let i = 0; i < moveLog.length; i++){
     const e = moveLog[i], fen = toFEN(e.before);
     uciSoFar.push(moveUci(e.move));
@@ -443,6 +458,10 @@ async function runAnalysis(){
       const s = stats[e.mover];
       s.acc.push(moveAccuracy(winPct(bestCp), winPct(playedCp)));
       s.labels[lab] = (s.labels[lab] || 0) + 1;
+      if (badLabs.includes(lab)){
+        const bestSan = uciToSAN(e.before, best.best);
+        if (bestSan) mistakes.push({ num: Math.floor(i / 2) + 1, who: e.mover === 'w' ? 'White' : 'Black', lab, played: toSAN(e.before, e.move), best: bestSan });
+      }
     }
     bar.style.width = Math.round(((i + 1) / moveLog.length) * 100) + '%';
     note.textContent = 'Move ' + (Math.floor(i / 2) + 1) + ' of ' + Math.ceil(moveLog.length / 2);
@@ -456,7 +475,10 @@ async function runAnalysis(){
     const rows = order.map(k => '<div class="lab"><span style="color:' + LABELS[k].bg + '">' + LABELS[k].t + '</span><span>' + (s.labels[k] || 0) + '</span></div>').join('');
     return '<div><div class="sub">' + (c==='w' ? 'White' : 'Black') + '</div><div class="big">' + acc.toFixed(1) + '</div><div class="sub">accuracy</div><div class="sub" style="margin:6px 0">about ' + estimateElo(acc) + '</div>' + rows + '</div>';
   };
-  box.innerHTML = '<h2>Game analysis</h2><div class="acc">' + side('w') + side('b') + '</div><div id="aNote">The rating is a rough estimate from how well each side played in this one game. Short games are less reliable.</div><p><button id="closeAnalysis">Close</button></p>';
+  const listHtml = mistakes.length
+    ? mistakes.map(x => '<div class="aItem" style="border-left-color:' + LABELS[x.lab].bg + '">' + x.num + '. ' + x.who + ' played ' + x.played + ', best was ' + x.best + '</div>').join('')
+    : '<div class="aEmpty">No inaccuracies, mistakes, misses, or blunders.</div>';
+  box.innerHTML = '<h2>Game analysis</h2><div class="acc">' + side('w') + side('b') + '</div><div id="aList">' + listHtml + '</div><div id="aNote">The rating is a rough estimate from how well each side played in this one game. Short games are less reliable.</div><p><button id="closeAnalysis">Close</button></p>';
   document.getElementById('closeAnalysis').onclick = () => wrap.classList.remove('show');
 }
 
@@ -531,7 +553,7 @@ function showClocks(){
   }
 }
 function setFormat(mins, inc){
-  clearInterval(clock.timer); clearHint();
+  clearInterval(clock.timer); clearHint(); clearBest();
   clock = { on: mins > 0, w: mins*60000, b: mins*60000, inc: inc*1000, last: 0, timer: null, over: false };
   st = startState(); gameHistory = []; moveLog = []; uciHistory = []; sanList = []; renderMoves(); selected = -1; hints = []; statusEl.textContent = '';
   document.getElementById('analyzeBtn').style.display = 'none';
@@ -713,6 +735,26 @@ function showHint(text, kind, side, ms){
   el.classList.add('show');
   hintTimer = setTimeout(() => { el.classList.remove('show'); hintTimer = null; }, ms);
 }
+let bestPref = false, onlineBest = null, bestTimer = null;
+try { bestPref = localStorage.getItem('chessBestMove') === '1'; } catch (e) {}
+function bestMoveEnabled(){ return (net.on && net.color === 'b' && onlineBest !== null) ? onlineBest : bestPref; }
+function updateBestBtn(){ const b = document.getElementById('bestBtn'); if (b) b.textContent = bestMoveEnabled() ? 'Best move on' : 'Best move off'; }
+function clearBest(){
+  clearTimeout(bestTimer); bestTimer = null;
+  document.getElementById('bestTop').classList.remove('show');
+  document.getElementById('bestBottom').classList.remove('show');
+}
+function showBest(text, side, ms){
+  if (!bestMoveEnabled()) return;
+  if (net.on && side !== net.color) return;
+  clearBest();
+  const id = (!net.on && side === 'b') ? 'bestTop' : 'bestBottom';
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.textContent = text;
+  el.classList.add('show');
+  bestTimer = setTimeout(() => { el.classList.remove('show'); bestTimer = null; }, ms);
+}
 let uciHistory = [];
 async function play(m, fromNet){
   busy = true;
@@ -752,7 +794,12 @@ async function judge(beforeFen, m, before, after, mover, uciNow){
   // Hard to find: best move wins big over the second-best idea, and is not a forced move or obvious recapture.
   const hard = wasBest && !isRecapture && legalMoves(before).length > 1 && typeof bestRes.second === 'number' && (bestScore - bestRes.second) >= 150;
   const bookNow = isBookMove(uciNow.concat([moveUci(m)]));
-  flash(classify(loss, wasBest, sac, hard, bookNow), m.to);
+  const lab = classify(loss, wasBest, sac, hard, bookNow);
+  flash(lab, m.to);
+  if (bestMoveEnabled() && (!net.on || mover === net.color) && ['inaccuracy','mistake','miss','blunder'].includes(lab)){
+    const bestSan = uciToSAN(before, bestRes.best);
+    if (bestSan) showBest('Best was ' + bestSan, mover, 2000);
+  }
   if (hintsEnabled() && !clock.over && st === after && moveLog.length === logLen){
     const afterMoves = legalMoves(after);
     if (afterMoves.length > 0 && after.half < 100){
@@ -775,15 +822,15 @@ function checkEnd(){
   else statusEl.textContent = inCheck(st, st.turn) ? 'Check!' : '';
 }
 document.getElementById('newgame').onclick = () => {
-  clearHint();
+  clearHint(); clearBest();
   moveLog = []; uciHistory = []; sanList = []; renderMoves(); document.getElementById('analyzeBtn').style.display = 'none';
   if (net.on && net.color !== 'w'){ onlineMsg('Only the host (White) can start a new game.'); return; }
-  if (net.on){ const b = document.querySelector('#formats button.sel'); send({t:'newgame', m: b ? +b.dataset.m : 0, i: b ? +b.dataset.i : 0, hints: hintsPref}); }
+  if (net.on){ const b = document.querySelector('#formats button.sel'); send({t:'newgame', m: b ? +b.dataset.m : 0, i: b ? +b.dataset.i : 0, hints: hintsPref, best: bestPref}); }
   const base = document.querySelector('#formats button.sel');
   if (base && base.dataset.m) setFormat(+base.dataset.m, +base.dataset.i);
   else { st = startState(); gameHistory = []; selected = -1; hints = []; statusEl.textContent = ''; render(); }
 };
-document.getElementById('undo').onclick = () => { if (net.on) return; if (gameHistory.length && !clock.over){ clearHint(); moveLog.pop(); uciHistory.pop(); sanList.pop(); renderMoves(); st = gameHistory.pop(); selected = -1; hints = []; statusEl.textContent = ''; render(); showClocks(); } };
+document.getElementById('undo').onclick = () => { if (net.on) return; if (gameHistory.length && !clock.over){ clearHint(); clearBest(); moveLog.pop(); uciHistory.pop(); sanList.pop(); renderMoves(); st = gameHistory.pop(); selected = -1; hints = []; statusEl.textContent = ''; render(); showClocks(); } };
 document.querySelectorAll('#formats button[data-m]').forEach(b => b.onclick = () => {
   document.querySelectorAll('#formats button').forEach(x => x.classList.remove('sel'));
   b.classList.add('sel'); setFormat(+b.dataset.m, +b.dataset.i);
@@ -798,6 +845,14 @@ document.getElementById('hintsBtn').onclick = () => {
   updateHintsBtn();
   if (!hintsPref) clearHint();
   if (net.on && net.color === 'w') send({t:'hints', on: hintsPref});
+};
+document.getElementById('bestBtn').onclick = () => {
+  if (net.on && net.color === 'b'){ onlineMsg('Only the host (White) can change Best move online.'); return; }
+  bestPref = !bestPref;
+  try { localStorage.setItem('chessBestMove', bestPref ? '1' : '0'); } catch (e) {}
+  updateBestBtn();
+  if (!bestPref) clearBest();
+  if (net.on && net.color === 'w') send({t:'best', on: bestPref});
 };
 document.getElementById('analyzeBtn').onclick = runAnalysis;
 document.getElementById('resignBtn').onclick = () => {
@@ -818,6 +873,7 @@ document.querySelectorAll('[data-board]').forEach(x => x.onclick = () => { theme
 document.querySelectorAll('[data-pieces]').forEach(x => x.onclick = () => { themeP = x.dataset.pieces; applyTheme(themeB, themeP); });
 applyTheme(themeB, themeP);
 updateHintsBtn();
+updateBestBtn();
 startEngine();
 render(); showClocks();
 </script>
