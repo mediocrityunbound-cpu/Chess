@@ -333,7 +333,7 @@ function renderMoves(){
   el.scrollLeft = el.scrollWidth;
 }
 function endGame(msg){
-  clock.over = true; clearInterval(clock.timer); clearHint();
+  clock.over = true; clearInterval(clock.timer); clearHint(); clearSession();
   statusEl.textContent = msg; playSound('end');
   showAnalysisButton(); showClocks();
 }
@@ -343,7 +343,7 @@ function askConfirm(text, yes){
   document.getElementById('confirmYes').onclick = () => { box.classList.remove('show'); yes(); };
   document.getElementById('confirmNo').onclick = () => box.classList.remove('show');
 }
-function myColor(){ return net.on ? net.color : st.turn; }
+function myColor(){ return net.active ? net.color : st.turn; }
 // Back swipe: while a game is live, ask to resign instead of leaving the page.
 function gameLive(){ return moveLog.length > 0 && !clock.over; }
 function armBackGuard(){ try { window.history.pushState({guard:true}, '', location.href); } catch (e) {} }
@@ -362,59 +362,320 @@ let drawOffered = false;
 function doDraw(){ endGame('Draw agreed.'); }
 
 // ---------- Online play ----------
-let net = { peer:null, conn:null, color:null, on:false };
+const SESSION_KEY = 'chessOnlineSession';
+let net = { peer:null, conn:null, color:null, on:false, active:false, code:null, everConnected:false, wasDisc:false, leaving:false, hbTimer:null, lastPong:0, retryTimer:null, idTimer:null, statusTimer:null };
 const onlineMsg = t => { document.getElementById('onlineMsg').textContent = t; };
+function showNetStatus(msg, transient){
+  onlineMsg(msg);
+  clearTimeout(net.statusTimer); net.statusTimer = null;
+  if (!clock.over) statusEl.textContent = msg;
+  if (transient && !clock.over){
+    net.statusTimer = setTimeout(() => { net.statusTimer = null; if (!clock.over) checkEnd(); }, 3000);
+  }
+}
 function randCode(){ const a = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; let s = ''; for (let i=0;i<6;i++) s += a[Math.floor(Math.random()*a.length)]; return s; }
 function applyFlip(){ boardEl.style.transform = net.color === 'b' ? 'rotate(180deg)' : ''; boardEl.querySelectorAll('.sq').forEach(s => s.style.transform = net.color === 'b' ? 'rotate(180deg)' : ''); document.getElementById('clockTop').querySelector('.who').textContent = net.color === 'b' ? 'White' : 'Black'; document.getElementById('clockBottom').querySelector('.who').textContent = net.color === 'b' ? 'Black' : 'White'; showClocks(); }
 function send(msg){ if (net.conn && net.conn.open) net.conn.send(msg); }
+function clearNetTimers(){
+  clearInterval(net.hbTimer); net.hbTimer = null;
+  clearTimeout(net.retryTimer); net.retryTimer = null;
+  clearTimeout(net.idTimer); net.idTimer = null;
+  clearTimeout(net.statusTimer); net.statusTimer = null;
+}
+function stopHeartbeat(){ clearInterval(net.hbTimer); net.hbTimer = null; }
+function makeSnapshot(forLocal){
+  let w = clock.w, b = clock.b;
+  if (!forLocal && clock.on && !clock.over && clock.last){
+    const used = Date.now() - clock.last;
+    if (st.turn === 'w') w -= used; else b -= used;
+  }
+  return {
+    code: net.code,
+    uci: uciHistory.slice(),
+    clock: {
+      on: clock.on, w, b, inc: clock.inc,
+      started: clock.last > 0,
+      last: forLocal ? clock.last : 0,
+      over: clock.over,
+      endMsg: clock.over ? statusEl.textContent : ''
+    },
+    hints: net.color === 'w' ? hintsPref : (onlineHints !== null ? onlineHints : hintsPref),
+    best: net.color === 'w' ? bestPref : (onlineBest !== null ? onlineBest : bestPref)
+  };
+}
+function clearSession(){ try { localStorage.removeItem(SESSION_KEY); } catch (e) {} }
+function saveSession(){
+  if (!net.active || !net.code || !net.color || clock.over || net.leaving){ if (clock.over) clearSession(); return; }
+  if (!net.everConnected && moveLog.length === 0) return;
+  try { localStorage.setItem(SESSION_KEY, JSON.stringify({ code:net.code, color:net.color, snap:makeSnapshot(true) })); } catch (e) {}
+}
+function loadSession(){
+  try {
+    const raw = localStorage.getItem(SESSION_KEY);
+    if (!raw) return null;
+    const d = JSON.parse(raw);
+    if (!d || !d.code || (d.color !== 'w' && d.color !== 'b') || !d.snap || !Array.isArray(d.snap.uci)) return null;
+    if (d.snap.clock && d.snap.clock.over){ clearSession(); return null; }
+    return d;
+  } catch (e) { return null; }
+}
+function applySnapshot(snap, fromLocal){
+  let s = startState(), gh = [], ml = [], sl = [], uh = [];
+  for (const u of (snap.uci || [])){
+    const mv = legalMoves(s).find(x => moveUci(x) === u);
+    if (!mv) return false;
+    gh.push(s); ml.push({ before:s, move:mv, mover:s.turn }); sl.push(toSAN(s, mv)); uh.push(u);
+    s = applyMove(s, mv);
+  }
+  clearInterval(clock.timer); clearHint(); clearBest();
+  st = s; gameHistory = gh; moveLog = ml; sanList = sl; uciHistory = uh; selected = -1; hints = [];
+  const c = snap.clock || { on:false, w:0, b:0, inc:0, started:false, last:0, over:false, endMsg:'' };
+  clock = {
+    on: !!c.on, w: c.w || 0, b: c.b || 0, inc: c.inc || 0,
+    last: (!c.over && c.on && c.started) ? (fromLocal && c.last ? c.last : Date.now()) : 0,
+    timer: null, over: !!c.over
+  };
+  if (clock.on && !clock.over && clock.last > 0) clock.timer = setInterval(showClocks, 100);
+  if (net.color === 'b'){
+    if (typeof snap.hints === 'boolean') onlineHints = snap.hints;
+    if (typeof snap.best === 'boolean') onlineBest = snap.best;
+  }
+  const wasOver = !!c.over;
+  renderMoves(); applyFlip(); updateHintsBtn(); updateBestBtn(); render();
+  if (wasOver){ statusEl.textContent = c.endMsg || ''; showAnalysisButton(); clearSession(); }
+  else if (clock.over){ showAnalysisButton(); clearSession(); }
+  else { document.getElementById('analyzeBtn').style.display = 'none'; checkEnd(); }
+  showClocks();
+  return true;
+}
+function pickSnap(local, peer, isHost, stayedConnected){
+  if (!peer) return 'local';
+  const lc = local.clock || {}, pc = peer.clock || {};
+  if (pc.over && !lc.over) return 'peer';
+  if (lc.over && !pc.over) return 'local';
+  if ((peer.uci || []).length > (local.uci || []).length) return 'peer';
+  if ((local.uci || []).length > (peer.uci || []).length) return 'local';
+  if (pc.on && lc.on && pc.started && lc.started && !pc.over && !lc.over){
+    const turn = ((local.uci || []).length % 2 === 0) ? 'w' : 'b';
+    const lt = turn === 'w' ? lc.w : lc.b, pt = turn === 'w' ? pc.w : pc.b;
+    if (pt < lt - 200) return 'peer';
+    if (lt < pt - 200) return 'local';
+  }
+  if (stayedConnected) return 'local';
+  return isHost ? 'local' : 'peer';
+}
+function onConnDrop(conn){
+  if (net.conn !== conn) return;
+  stopHeartbeat();
+  net.conn = null;
+  if (!net.active || net.leaving) return;
+  const hadConn = net.on || net.everConnected;
+  net.on = false;
+  if (hadConn){
+    net.wasDisc = true;
+    showNetStatus('Opponent disconnected', false);
+    if (!clock.over) saveSession();
+  }
+  if (net.color === 'b') scheduleGuestRetry();
+}
+function scheduleGuestRetry(){
+  if (!net.active || net.leaving || net.color !== 'b' || !net.code) return;
+  clearTimeout(net.retryTimer);
+  net.retryTimer = setTimeout(() => {
+    net.retryTimer = null;
+    if (!net.active || net.leaving || net.on || !net.code) return;
+    if (!net.peer || net.peer.destroyed){ openGuestPeer(net.code); return; }
+    if (net.peer.disconnected){ try { net.peer.reconnect(); } catch (e) {} }
+    else { try { wireConn(net.peer.connect('chesslive-' + net.code)); } catch (e) {} }
+    scheduleGuestRetry();
+  }, 2500);
+}
+function destroyPeer(){
+  clearNetTimers();
+  const oldC = net.conn, oldP = net.peer;
+  net.conn = null; net.peer = null;
+  try { if (oldC) oldC.close(); } catch (e) {}
+  try { if (oldP) oldP.destroy(); } catch (e) {}
+}
 function wireConn(conn){
+  const old = net.conn;
   net.conn = conn;
+  if (old && old !== conn){ try { old.close(); } catch (e) {} }
+  const isCurrent = () => net.conn === conn;
   conn.on('open', () => {
-    net.on = true;
-    onlineMsg('Connected. You play ' + (net.color === 'w' ? 'White' : 'Black') + '.');
-    if (net.color === 'w'){ const base = document.querySelector('#formats button.sel'); const m = base ? +base.dataset.m : 0, i = base ? +base.dataset.i : 0; setFormat(m, i); send({t:'start', m, i, hints: hintsPref, best: bestPref}); }
-    moveLog = []; applyFlip(); updateHintsBtn(); updateBestBtn(); render();
+    if (!isCurrent()) return;
+    clearTimeout(net.retryTimer); net.retryTimer = null;
+    stopHeartbeat();
+    net.on = true; net.lastPong = Date.now();
+    net.hbTimer = setInterval(() => {
+      if (!isCurrent() || !net.on){ stopHeartbeat(); return; }
+      if (Date.now() - net.lastPong > 9000){
+        onConnDrop(conn);
+        try { conn.close(); } catch (e) {}
+        return;
+      }
+      send({t:'ping'});
+    }, 3000);
+    const localFresh = !net.everConnected && moveLog.length === 0 && !clock.over;
+    send({ t:'hello', role:net.color, code:net.code, fresh:localFresh, snap:makeSnapshot(false) });
   });
   conn.on('data', d => {
-    if (d.t === 'start'){ onlineHints = typeof d.hints === 'boolean' ? d.hints : true; onlineBest = typeof d.best === 'boolean' ? d.best : false; updateHintsBtn(); updateBestBtn(); setFormat(d.m, d.i); moveLog = []; applyFlip(); render(); }
+    if (!isCurrent() || !d) return;
+    net.lastPong = Date.now();
+    if (d.t === 'ping'){ send({t:'pong'}); return; }
+    if (d.t === 'pong') return;
+    if (d.t === 'hello'){
+      const localFresh = !net.everConnected && moveLog.length === 0 && !clock.over;
+      const wasRejoin = net.wasDisc || (!localFresh && !d.fresh) || moveLog.length > 0;
+      if (localFresh && d.fresh){
+        if (net.color === 'w'){
+          const base = document.querySelector('#formats button.sel');
+          const m = base ? +base.dataset.m : 0, i = base ? +base.dataset.i : 0;
+          setFormat(m, i);
+          net.everConnected = true; net.wasDisc = false;
+          send({t:'start', m, i, hints: hintsPref, best: bestPref});
+          saveSession();
+          onlineMsg('Connected. You play White.');
+          applyFlip(); updateHintsBtn(); updateBestBtn(); render();
+        }
+      } else {
+        const stayed = !net.wasDisc && net.everConnected;
+        const win = pickSnap(makeSnapshot(false), d.snap, net.color === 'w', stayed);
+        if (win === 'peer' && d.snap) applySnapshot(d.snap, false);
+        else send({t:'sync', snap:makeSnapshot(false)});
+        net.everConnected = true; net.wasDisc = false;
+        if (!clock.over) saveSession();
+        if (wasRejoin) showNetStatus('Opponent reconnected', true);
+        else onlineMsg('Connected. You play ' + (net.color === 'w' ? 'White' : 'Black') + '.');
+        applyFlip(); updateHintsBtn(); updateBestBtn(); render();
+      }
+    }
+    else if (d.t === 'sync' && d.snap){
+      const wasRejoin = net.wasDisc || !net.everConnected;
+      applySnapshot(d.snap, false);
+      net.everConnected = true; net.wasDisc = false;
+      if (!clock.over) saveSession();
+      if (wasRejoin && !clock.over) showNetStatus('Opponent reconnected', true);
+      else if (!clock.over) onlineMsg('Connected. You play ' + (net.color === 'w' ? 'White' : 'Black') + '.');
+    }
+    else if (d.t === 'start'){
+      net.everConnected = true; net.wasDisc = false;
+      onlineHints = typeof d.hints === 'boolean' ? d.hints : true;
+      onlineBest = typeof d.best === 'boolean' ? d.best : false;
+      updateHintsBtn(); updateBestBtn(); setFormat(d.m, d.i); applyFlip(); render(); saveSession();
+      onlineMsg('Connected. You play Black.');
+    }
     else if (d.t === 'move'){
       const mv = legalMoves(st).find(x => x.from === d.from && x.to === d.to && (x.promo || '') === (d.promo || ''));
       if (mv) play(mv, true);
+      else send({ t:'hello', role:net.color, code:net.code, fresh:false, snap:makeSnapshot(false) });
     }
-    else if (d.t === 'newgame'){ onlineHints = typeof d.hints === 'boolean' ? d.hints : true; onlineBest = typeof d.best === 'boolean' ? d.best : false; updateHintsBtn(); updateBestBtn(); clearHint(); clearBest(); setFormat(d.m, d.i); moveLog = []; sanList = []; renderMoves(); applyFlip(); render(); }
-    else if (d.t === 'hints'){ onlineHints = !!d.on; updateHintsBtn(); if (!onlineHints) clearHint(); }
-    else if (d.t === 'best'){ onlineBest = !!d.on; updateBestBtn(); if (!onlineBest) clearBest(); }
+    else if (d.t === 'newgame'){ onlineHints = typeof d.hints === 'boolean' ? d.hints : true; onlineBest = typeof d.best === 'boolean' ? d.best : false; updateHintsBtn(); updateBestBtn(); clearHint(); clearBest(); setFormat(d.m, d.i); moveLog = []; sanList = []; renderMoves(); applyFlip(); render(); saveSession(); }
+    else if (d.t === 'hints'){ onlineHints = !!d.on; updateHintsBtn(); if (!onlineHints) clearHint(); saveSession(); }
+    else if (d.t === 'best'){ onlineBest = !!d.on; updateBestBtn(); if (!onlineBest) clearBest(); saveSession(); }
     else if (d.t === 'resign'){ doResign(net.color === 'w' ? 'b' : 'w'); }
     else if (d.t === 'drawoffer'){ askConfirm('Your opponent offers a draw. Accept?', () => { send({t:'drawaccept'}); doDraw(); }); }
     else if (d.t === 'drawaccept'){ doDraw(); }
   });
-  conn.on('close', () => { net.on = false; onlineHints = null; onlineBest = null; updateHintsBtn(); updateBestBtn(); clearBest(); onlineMsg('Your friend left.'); });
+  conn.on('close', () => onConnDrop(conn));
+  conn.on('error', () => onConnDrop(conn));
+}
+function openHostPeer(code, isRejoin){
+  destroyPeer();
+  net.color = 'w'; net.code = code; net.active = true; net.leaving = false;
+  document.getElementById('roomCode').textContent = code;
+  const peer = new Peer('chesslive-' + code);
+  net.peer = peer;
+  peer.on('open', () => {
+    if (net.peer !== peer) return;
+    document.getElementById('roomCode').textContent = code;
+    onlineMsg(isRejoin ? 'Rejoined room ' + code + '. Waiting for opponent...' : 'Send this code to your friend. Waiting...');
+  });
+  peer.on('connection', c => { if (net.peer === peer) wireConn(c); });
+  peer.on('disconnected', () => {
+    if (!net.active || net.leaving || net.peer !== peer) return;
+    setTimeout(() => {
+      if (net.active && !net.leaving && net.peer === peer && peer.disconnected && !peer.destroyed){
+        try { peer.reconnect(); } catch (e) {}
+      }
+    }, 1500);
+  });
+  peer.on('error', e => {
+    if (net.peer !== peer || net.leaving) return;
+    if (e.type === 'unavailable-id' && isRejoin){
+      onlineMsg('Reclaiming room ' + code + '... retrying.');
+      clearTimeout(net.idTimer);
+      net.idTimer = setTimeout(() => { if (net.active && !net.leaving && net.code === code) openHostPeer(code, true); }, 2000);
+    } else onlineMsg('Problem: ' + e.type + '. Try again.');
+  });
+}
+function openGuestPeer(code, isRejoin){
+  destroyPeer();
+  net.color = 'b'; net.code = code; net.active = true; net.leaving = false;
+  document.getElementById('roomCode').textContent = code;
+  const peer = new Peer();
+  net.peer = peer;
+  peer.on('open', () => {
+    if (net.peer !== peer || net.leaving) return;
+    onlineMsg(isRejoin ? 'Rejoining room ' + code + '...' : 'Connecting...');
+    wireConn(peer.connect('chesslive-' + code));
+    scheduleGuestRetry();
+  });
+  peer.on('disconnected', () => {
+    if (!net.active || net.leaving || net.peer !== peer) return;
+    setTimeout(() => {
+      if (net.active && !net.leaving && net.peer === peer && peer.disconnected && !peer.destroyed){
+        try { peer.reconnect(); } catch (e) {}
+      }
+    }, 1500);
+  });
+  peer.on('error', e => {
+    if (net.peer !== peer || net.leaving) return;
+    onlineMsg('Problem: ' + e.type + '. Retrying...');
+    scheduleGuestRetry();
+  });
 }
 function createRoom(){
   if (typeof Peer === 'undefined'){ onlineMsg('Online play could not load. Check your internet.'); return; }
-  const code = randCode();
-  net.color = 'w';
-  net.peer = new Peer('chesslive-' + code);
-  net.peer.on('open', () => { document.getElementById('roomCode').textContent = code; onlineMsg('Send this code to your friend. Waiting...'); });
-  net.peer.on('connection', c => wireConn(c));
-  net.peer.on('error', e => onlineMsg('Problem: ' + e.type + '. Try again.'));
+  clearSession();
+  net.everConnected = false; net.wasDisc = false; net.on = false;
+  openHostPeer(randCode(), false);
 }
 function joinRoom(){
   if (typeof Peer === 'undefined'){ onlineMsg('Online play could not load. Check your internet.'); return; }
   const code = document.getElementById('joinCode').value.trim().toUpperCase();
   if (code.length < 4){ onlineMsg('Type the code first.'); return; }
-  net.color = 'b';
-  net.peer = new Peer();
-  net.peer.on('open', () => { onlineMsg('Connecting...'); wireConn(net.peer.connect('chesslive-' + code)); });
-  net.peer.on('error', e => onlineMsg('Problem: ' + e.type + '. Check the code and try again.'));
+  const saved = loadSession();
+  const sameRoom = (net.code === code && net.color === 'b') || (saved && saved.code === code && saved.color === 'b');
+  if (!sameRoom){ clearSession(); net.everConnected = false; net.wasDisc = false; }
+  net.on = false;
+  openGuestPeer(code, !!sameRoom);
 }
 function leaveRoom(){
-  try { if (net.conn) net.conn.close(); if (net.peer) net.peer.destroy(); } catch (e) {}
-  net = { peer:null, conn:null, color:null, on:false };
+  net.leaving = true;
+  destroyPeer();
+  clearSession();
+  net = { peer:null, conn:null, color:null, on:false, active:false, code:null, everConnected:false, wasDisc:false, leaving:false, hbTimer:null, lastPong:0, retryTimer:null, idTimer:null, statusTimer:null };
   onlineHints = null; onlineBest = null; updateHintsBtn(); updateBestBtn(); clearHint(); clearBest();
   document.getElementById('roomCode').textContent = '';
-  boardEl.style.transform = ''; render(); applyFlip(); onlineMsg('Left the room.');
+  boardEl.style.transform = ''; if (!clock.over) checkEnd(); render(); applyFlip(); onlineMsg('Left the room.');
 }
+function restoreSession(){
+  const saved = loadSession();
+  if (!saved || typeof Peer === 'undefined') return;
+  net.active = true; net.color = saved.color; net.code = saved.code; net.on = false; net.everConnected = false; net.wasDisc = true; net.leaving = false;
+  if (!applySnapshot(saved.snap, true)){ clearSession(); net.active = false; net.color = null; net.code = null; net.wasDisc = false; return; }
+  if (clock.over) return;
+  document.getElementById('online').classList.add('show');
+  document.getElementById('roomCode').textContent = saved.code;
+  document.getElementById('joinCode').value = saved.code;
+  if (saved.color === 'w') openHostPeer(saved.code, true);
+  else openGuestPeer(saved.code, true);
+}
+window.addEventListener('pagehide', e => {
+  if (net.active && !net.leaving && !clock.over && (net.everConnected || moveLog.length > 0)) saveSession();
+  if (!e.persisted && net.peer){ try { net.peer.destroy(); } catch (err) {} }
+});
 
 // ---------- Analysis ----------
 let moveLog = [];   // each entry: {before, move, mover}
@@ -547,7 +808,7 @@ function showClocks(){
   document.getElementById('clockBottom').className = 'clock' + (st.turn===mineColor && clock.on && !clock.over ? ' active' : '') + (clock.on && mine < 10000 ? ' low' : '');
   document.getElementById('clockTop').className = 'clock' + (st.turn===theirColor && clock.on && !clock.over ? ' active' : '') + (clock.on && theirs < 10000 ? ' low' : '');
   if (clock.on && !clock.over && (w <= 0 || b <= 0)){
-    clock.over = true; clearInterval(clock.timer); clearHint();
+    clock.over = true; clearInterval(clock.timer); clearHint(); clearSession();
     playSound('flag');
     statusEl.textContent = (w <= 0 ? 'White' : 'Black') + ' ran out of time. ' + (w <= 0 ? 'Black' : 'White') + ' wins.';
   }
@@ -688,7 +949,7 @@ function flash(label, sq){
 
 function tap(i){
   if (busy || clock.over) return;
-  if (net.on && st.turn !== net.color) return;
+  if (net.active && st.turn !== net.color) return;
   const p = st.board[i];
   if (selected >= 0){
     const mv = legalMoves(st, selected).filter(m => m.to === i);
@@ -715,7 +976,7 @@ function askPromo(mv){
 }
 let hintsPref = true, onlineHints = null, hintTimer = null;
 try { hintsPref = localStorage.getItem('chessHints') !== '0'; } catch (e) {}
-function hintsEnabled(){ return (net.on && net.color === 'b' && onlineHints !== null) ? onlineHints : hintsPref; }
+function hintsEnabled(){ return (net.active && net.color === 'b' && onlineHints !== null) ? onlineHints : hintsPref; }
 function updateHintsBtn(){ const b = document.getElementById('hintsBtn'); if (b) b.textContent = hintsEnabled() ? 'Hints on' : 'Hints off'; }
 function clearHint(){
   clearTimeout(hintTimer); hintTimer = null;
@@ -724,9 +985,9 @@ function clearHint(){
 }
 function showHint(text, kind, side, ms){
   if (!hintsEnabled() || clock.over) return;
-  if (net.on && side !== net.color) return;
+  if (net.active && side !== net.color) return;
   clearHint();
-  const id = (!net.on && side === 'b') ? 'hintTop' : 'hintBottom';
+  const id = (!net.active && side === 'b') ? 'hintTop' : 'hintBottom';
   const el = document.getElementById(id);
   if (!el) return;
   el.textContent = text;
@@ -737,7 +998,7 @@ function showHint(text, kind, side, ms){
 }
 let bestPref = false, onlineBest = null, bestTimer = null;
 try { bestPref = localStorage.getItem('chessBestMove') === '1'; } catch (e) {}
-function bestMoveEnabled(){ return (net.on && net.color === 'b' && onlineBest !== null) ? onlineBest : bestPref; }
+function bestMoveEnabled(){ return (net.active && net.color === 'b' && onlineBest !== null) ? onlineBest : bestPref; }
 function updateBestBtn(){ const b = document.getElementById('bestBtn'); if (b) b.textContent = bestMoveEnabled() ? 'Best move on' : 'Best move off'; }
 function clearBest(){
   clearTimeout(bestTimer); bestTimer = null;
@@ -746,9 +1007,9 @@ function clearBest(){
 }
 function showBest(text, side, ms){
   if (!bestMoveEnabled()) return;
-  if (net.on && side !== net.color) return;
+  if (net.active && side !== net.color) return;
   clearBest();
-  const id = (!net.on && side === 'b') ? 'bestTop' : 'bestBottom';
+  const id = (!net.active && side === 'b') ? 'bestTop' : 'bestBottom';
   const el = document.getElementById(id);
   if (!el) return;
   el.textContent = text;
@@ -772,6 +1033,7 @@ async function play(m, fromNet){
   render(); showClocks();
   playSound(next.captured ? 'capture' : (m.castle ? 'castle' : 'move'));
   checkEnd();
+  if (net.active && !clock.over) saveSession();
   if (inCheck(st, st.turn) && legalMoves(st).length) playSound('check');
   else if (!legalMoves(st).length) playSound('end');
   busy = false;
@@ -796,7 +1058,7 @@ async function judge(beforeFen, m, before, after, mover, uciNow){
   const bookNow = isBookMove(uciNow.concat([moveUci(m)]));
   const lab = classify(loss, wasBest, sac, hard, bookNow);
   flash(lab, m.to);
-  if (bestMoveEnabled() && (!net.on || mover === net.color) && ['inaccuracy','mistake','miss','blunder'].includes(lab)){
+  if (bestMoveEnabled() && (!net.active || mover === net.color) && ['inaccuracy','mistake','miss','blunder'].includes(lab)){
     const bestSan = uciToSAN(before, bestRes.best);
     if (bestSan) showBest('Best was ' + bestSan, mover, 2000);
   }
@@ -816,21 +1078,22 @@ function checkEnd(){
   const moves = legalMoves(st);
   if (!moves.length || st.half >= 100) showAnalysisButton();
   if (!moves.length){
-    clock.over = true; clearInterval(clock.timer);
+    clock.over = true; clearInterval(clock.timer); clearSession();
     statusEl.textContent = inCheck(st, st.turn) ? 'Checkmate. ' + (st.turn==='w' ? 'Black' : 'White') + ' wins.' : 'Stalemate. Draw.';
-  } else if (st.half >= 100){ clock.over = true; clearInterval(clock.timer); statusEl.textContent = 'Draw by fifty-move rule.'; }
-  else statusEl.textContent = inCheck(st, st.turn) ? 'Check!' : '';
+  } else if (st.half >= 100){ clock.over = true; clearInterval(clock.timer); clearSession(); statusEl.textContent = 'Draw by fifty-move rule.'; }
+  else if (!net.statusTimer && !(net.active && net.wasDisc && !net.on)) statusEl.textContent = inCheck(st, st.turn) ? 'Check!' : '';
 }
 document.getElementById('newgame').onclick = () => {
+  if (net.active && net.color !== 'w'){ onlineMsg('Only the host (White) can start a new game.'); return; }
   clearHint(); clearBest();
   moveLog = []; uciHistory = []; sanList = []; renderMoves(); document.getElementById('analyzeBtn').style.display = 'none';
-  if (net.on && net.color !== 'w'){ onlineMsg('Only the host (White) can start a new game.'); return; }
   if (net.on){ const b = document.querySelector('#formats button.sel'); send({t:'newgame', m: b ? +b.dataset.m : 0, i: b ? +b.dataset.i : 0, hints: hintsPref, best: bestPref}); }
   const base = document.querySelector('#formats button.sel');
   if (base && base.dataset.m) setFormat(+base.dataset.m, +base.dataset.i);
   else { st = startState(); gameHistory = []; selected = -1; hints = []; statusEl.textContent = ''; render(); }
+  if (net.active && !clock.over) saveSession();
 };
-document.getElementById('undo').onclick = () => { if (net.on) return; if (gameHistory.length && !clock.over){ clearHint(); clearBest(); moveLog.pop(); uciHistory.pop(); sanList.pop(); renderMoves(); st = gameHistory.pop(); selected = -1; hints = []; statusEl.textContent = ''; render(); showClocks(); } };
+document.getElementById('undo').onclick = () => { if (net.active) return; if (gameHistory.length && !clock.over){ clearHint(); clearBest(); moveLog.pop(); uciHistory.pop(); sanList.pop(); renderMoves(); st = gameHistory.pop(); selected = -1; hints = []; statusEl.textContent = ''; render(); showClocks(); } };
 document.querySelectorAll('#formats button[data-m]').forEach(b => b.onclick = () => {
   document.querySelectorAll('#formats button').forEach(x => x.classList.remove('sel'));
   b.classList.add('sel'); setFormat(+b.dataset.m, +b.dataset.i);
@@ -839,20 +1102,22 @@ document.getElementById('customBtn').onclick = () => document.getElementById('cu
 document.getElementById('cGo').onclick = () => setFormat(+document.getElementById('cMin').value || 0, +document.getElementById('cInc').value || 0);
 document.getElementById('mute').onclick = () => { soundOn = !soundOn; document.getElementById('mute').textContent = soundOn ? 'Sound on' : 'Sound off'; };
 document.getElementById('hintsBtn').onclick = () => {
-  if (net.on && net.color === 'b'){ onlineMsg('Only the host (White) can change hints online.'); return; }
+  if (net.active && net.color === 'b'){ onlineMsg('Only the host (White) can change hints online.'); return; }
   hintsPref = !hintsPref;
   try { localStorage.setItem('chessHints', hintsPref ? '1' : '0'); } catch (e) {}
   updateHintsBtn();
   if (!hintsPref) clearHint();
   if (net.on && net.color === 'w') send({t:'hints', on: hintsPref});
+  if (net.active && net.color === 'w' && !clock.over) saveSession();
 };
 document.getElementById('bestBtn').onclick = () => {
-  if (net.on && net.color === 'b'){ onlineMsg('Only the host (White) can change Best move online.'); return; }
+  if (net.active && net.color === 'b'){ onlineMsg('Only the host (White) can change Best move online.'); return; }
   bestPref = !bestPref;
   try { localStorage.setItem('chessBestMove', bestPref ? '1' : '0'); } catch (e) {}
   updateBestBtn();
   if (!bestPref) clearBest();
   if (net.on && net.color === 'w') send({t:'best', on: bestPref});
+  if (net.active && net.color === 'w' && !clock.over) saveSession();
 };
 document.getElementById('analyzeBtn').onclick = runAnalysis;
 document.getElementById('resignBtn').onclick = () => {
@@ -861,7 +1126,10 @@ document.getElementById('resignBtn').onclick = () => {
 };
 document.getElementById('drawBtn').onclick = () => {
   if (clock.over || !moveLog.length) return;
-  if (net.on){ askConfirm('Offer a draw?', () => { send({t:'drawoffer'}); statusEl.textContent = 'Draw offered. Waiting...'; }); }
+  if (net.active){
+    if (!net.on){ onlineMsg('Opponent is disconnected.'); return; }
+    askConfirm('Offer a draw?', () => { send({t:'drawoffer'}); statusEl.textContent = 'Draw offered. Waiting...'; });
+  }
   else askConfirm('Both players agree to a draw?', () => doDraw());
 };
 document.getElementById('onlineBtn').onclick = () => document.getElementById('online').classList.toggle('show');
@@ -876,6 +1144,7 @@ updateHintsBtn();
 updateBestBtn();
 startEngine();
 render(); showClocks();
+restoreSession();
 </script>
 </body>
 </html>
